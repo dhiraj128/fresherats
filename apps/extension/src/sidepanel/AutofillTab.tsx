@@ -37,7 +37,11 @@ export const AutofillTab: React.FC<AutofillTabProps> = ({
       throw new Error('Generate your tailored resume in the ATS PDF tab first.');
     }
     const blob = await pdf(
-      <AtsResumePdf profile={profile} tailored={tailored} />
+      <AtsResumePdf
+        profile={profile}
+        tailored={tailored}
+        targetRoleTitle={tailored.targetRoleTitle || job?.title}
+      />
     ).toBlob();
     const safeName = `${(profile.basics.fullName || 'Resume').replace(/\s+/g, '_')}_${(
       job?.company || 'ATS'

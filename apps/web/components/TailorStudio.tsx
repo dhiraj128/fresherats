@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import {
   EMPTY_MASTER_PROFILE,
+  evaluateAtsReadiness,
+  resolveTargetRoleTitle,
   scoreResumeAgainstJd,
   scoreTailoredAgainstJd,
   type Job,
@@ -29,6 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/components/AuthProvider';
+import { AtsReadinessPanel } from '@/components/AtsReadinessPanel';
 
 const PdfPreview = dynamic(
   () => import('@/components/PdfPreview').then((m) => m.PdfPreview),
@@ -71,14 +74,21 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
         job?.jd_text ?? '',
         job?.extracted_skills ?? []
       );
+      const roleSubtitle = resolveTargetRoleTitle(null, job?.title, loaded.basics.targetRole);
+      const topProject = loaded.projects[0]?.name;
       setTailored({
+        targetRoleTitle: roleSubtitle,
         atsScoreBefore: baseline.score,
         atsScoreAfter: baseline.score,
         matchedKeywords: baseline.matchedKeywords,
         missingSkills: baseline.missingSkills,
-        summary: `${loaded.education[0]?.degree || 'Computer Science fresher'} skilled in ${baseline.matchedKeywords
+        summary: `${loaded.education[0]?.degree || 'Computer Science graduate'} targeting ${roleSubtitle} roles with strengths in ${baseline.matchedKeywords
           .slice(0, 6)
-          .join(', ') || 'software engineering and problem solving'}.`,
+          .join(', ') || 'software engineering and problem solving'}. ${
+          topProject
+            ? `Built ${topProject} alongside practical projects focused on reliability and clean code.`
+            : 'Brings disciplined engineering fundamentals and practical project delivery experience.'
+        }`,
         selectedExperience: loaded.experience.slice(0, 3),
         selectedProjects: loaded.projects.slice(0, 3),
         prioritizedSkills: loaded.skills,
@@ -115,6 +125,17 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
       job?.extracted_skills ?? []
     );
   }, [profile, tailored, jdText, job]);
+
+  const readinessReport = useMemo(() => {
+    if (!tailored) return null;
+    return evaluateAtsReadiness({
+      profile,
+      tailored,
+      jdTitle: jobTitle,
+      jdText,
+      extraJdSkills: job?.extracted_skills ?? [],
+    });
+  }, [profile, tailored, jobTitle, jdText, job]);
 
   const handleTailor = async () => {
     if (!jdText.trim() || jdText.trim().length < 20) {
@@ -169,7 +190,12 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
     if (!tailored) return;
     const mod = await import('@/components/PdfPreview');
     const name = `${profile.basics.fullName || 'Resume'}_${companyName || 'ATS'}.pdf`;
-    await mod.downloadAtsPdf(profile, tailored, name);
+    await mod.downloadAtsPdf(
+      profile,
+      tailored,
+      name,
+      tailored.targetRoleTitle || jobTitle
+    );
   };
 
   const scoreBefore = tailored?.atsScoreBefore ?? liveScore?.score ?? 0;
@@ -332,6 +358,9 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
             </div>
           </div>
 
+          {/* Live ATS Readiness & Detection Check */}
+          {readinessReport ? <AtsReadinessPanel report={readinessReport} /> : null}
+
           {/* Matched vs Missing Skills */}
           {tailored ? (
             <div className="glass-card rounded-xl p-4 space-y-3">
@@ -380,20 +409,40 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
           {tailored ? (
             <div className="glass-card rounded-xl p-4 space-y-4">
               <h2 className="font-heading text-sm font-semibold text-[#F8FAFC]">
-                3. Edit Tailored Content (1-Page Budget)
+                3. Edit Tailored Content (Auto-Fit 1-Page)
               </h2>
+
+              {/* Editable Dynamic Target Role Title (shown directly below Name) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <Label>Target Role Title (Subtitle Under Name)</Label>
+                  <span className="font-mono text-[10px] text-[#22D3EE]">11pt Header</span>
+                </div>
+                <Input
+                  value={tailored.targetRoleTitle ?? jobTitle}
+                  onChange={(e) =>
+                    setTailored({ ...tailored, targetRoleTitle: e.target.value })
+                  }
+                  placeholder="Data Analyst / Software Engineer Intern"
+                />
+              </div>
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <Label>Summary</Label>
-                  <span className="font-mono text-[10px] text-[#64748B]">
-                    {tailored.summary.length}/260 chars
+                  <Label>Professional Summary (2–3 complete sentences)</Label>
+                  <span
+                    className={`font-mono text-[10px] ${
+                      tailored.summary.length >= 240 && tailored.summary.length <= 360
+                        ? 'text-[#34D399]'
+                        : 'text-[#FBBF24]'
+                    }`}
+                  >
+                    {tailored.summary.length} chars (optimal 260–350)
                   </span>
                 </div>
                 <Textarea
                   value={tailored.summary}
-                  maxLength={260}
-                  rows={3}
+                  rows={4}
                   onChange={(e) => setTailored({ ...tailored, summary: e.target.value })}
                 />
               </div>
@@ -483,6 +532,7 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
             <PdfPreview
               profile={profile}
               tailored={tailored}
+              targetRoleTitle={tailored.targetRoleTitle || jobTitle}
               fileName={`${profile.basics.fullName || 'Resume'}_${companyName || 'ATS'}.pdf`}
             />
           ) : null}

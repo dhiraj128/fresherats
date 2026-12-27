@@ -1,8 +1,18 @@
-import React, { useState } from 'react';
-import { Sparkles, Paperclip, Download, Loader2, ArrowRight } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Sparkles,
+  Paperclip,
+  Download,
+  Loader2,
+  ArrowRight,
+  CheckCircle2,
+  AlertTriangle,
+  ShieldCheck,
+} from 'lucide-react';
 import { pdf } from '@react-pdf/renderer';
 import {
   AtsResumePdf,
+  evaluateAtsReadiness,
   type MasterProfile,
   type TailoredResume,
 } from '@fresher-ats/shared';
@@ -28,12 +38,26 @@ export const ResumeTab: React.FC<ResumeTabProps> = ({
   const [attaching, setAttaching] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const readiness = useMemo(() => {
+    if (!profile || !tailored) return null;
+    return evaluateAtsReadiness({
+      profile,
+      tailored,
+      jdTitle: job?.title ?? '',
+      jdText: job?.jdText ?? '',
+    });
+  }, [profile, tailored, job]);
+
   const compileBlob = async (): Promise<{ blob: Blob; fileName: string }> => {
     if (!profile || !tailored) {
       throw new Error('Generate a tailored resume first.');
     }
     const blob = await pdf(
-      <AtsResumePdf profile={profile} tailored={tailored} />
+      <AtsResumePdf
+        profile={profile}
+        tailored={tailored}
+        targetRoleTitle={tailored.targetRoleTitle || job?.title}
+      />
     ).toBlob();
     const safeName = `${(profile.basics.fullName || 'Resume').replace(/\s+/g, '_')}_${(
       job?.company || 'ATS'
@@ -100,7 +124,7 @@ export const ResumeTab: React.FC<ResumeTabProps> = ({
               Zero-Hallucination Tailor
             </h2>
             <p className="text-[10px] text-[#64748B]">
-              Uses shared @react-pdf/renderer vector template
+              Auto-fit 1-page vector PDF (zero truncation)
             </p>
           </div>
           {tailored ? (
@@ -122,23 +146,86 @@ export const ResumeTab: React.FC<ResumeTabProps> = ({
           ) : (
             <Sparkles className="h-3.5 w-3.5" />
           )}
-          {tailoring ? 'Calling /api/tailor...' : 'Generate Tailored Resume'}
+          {tailoring ? 'Aligning Resume...' : 'Generate Tailored Resume'}
         </button>
       </div>
+
+      {/* Live ATS Readiness Checklist */}
+      {readiness ? (
+        <div className="glass-card space-y-2 rounded-xl p-3">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#F8FAFC]">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+              ATS Readiness Check
+            </span>
+            <span className="pill-verified rounded-full px-2 py-0.5 font-mono text-[9px]">
+              {readiness.overallPassCount}/{readiness.totalChecks} PASS
+            </span>
+          </div>
+          <div className="space-y-1">
+            {readiness.checks.map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[#CBD5E1]">
+                  {c.status === 'pass' ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34D399]" />
+                  ) : (
+                    <AlertTriangle className="h-3 w-3 shrink-0 text-[#FBBF24]" />
+                  )}
+                  <span className="truncate">{c.label}</span>
+                </span>
+                <span
+                  className={`shrink-0 font-mono text-[9px] ${
+                    c.status === 'pass' ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                  }`}
+                >
+                  {c.metric}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {tailored ? (
         <>
           <div className="glass-card space-y-2 rounded-xl p-3.5">
-            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-              Summary ({tailored.summary.length}/260)
-            </label>
-            <textarea
-              value={tailored.summary}
-              maxLength={260}
-              rows={3}
-              onChange={(e) => setTailored({ ...tailored, summary: e.target.value })}
-              className="dark-input w-full rounded-lg p-2 text-[11px] leading-relaxed"
-            />
+            <div>
+              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                Target Role Title (Subtitle)
+              </label>
+              <input
+                value={tailored.targetRoleTitle ?? job?.title ?? ''}
+                onChange={(e) =>
+                  setTailored({ ...tailored, targetRoleTitle: e.target.value })
+                }
+                placeholder="Software Engineer Intern"
+                className="dark-input w-full rounded-lg px-2 py-1.5 text-[11px]"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                  Summary
+                </label>
+                <span
+                  className={`font-mono text-[9px] ${
+                    tailored.summary.length >= 240 && tailored.summary.length <= 360
+                      ? 'text-[#34D399]'
+                      : 'text-[#FBBF24]'
+                  }`}
+                >
+                  {tailored.summary.length} chars (260–350)
+                </span>
+              </div>
+              <textarea
+                value={tailored.summary}
+                rows={4}
+                onChange={(e) => setTailored({ ...tailored, summary: e.target.value })}
+                className="dark-input w-full rounded-lg p-2 text-[11px] leading-relaxed"
+              />
+            </div>
+
             {tailored.selectedProjects.slice(0, 2).map((proj, idx) => (
               <div
                 key={`sp-${idx}`}

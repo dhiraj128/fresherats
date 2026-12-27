@@ -430,6 +430,19 @@ export function ProfileForm() {
                   />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Primary Target Role (default PDF subtitle)</Label>
+                  <Input
+                    value={profile.basics.targetRole ?? ''}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        basics: { ...profile.basics, targetRole: e.target.value },
+                      })
+                    }
+                    placeholder="Data Analyst / Software Engineer Intern"
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
                   <Label>Portfolio Website (optional)</Label>
                   <Input
                     value={profile.basics.portfolio ?? ''}

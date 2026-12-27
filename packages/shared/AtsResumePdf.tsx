@@ -1,308 +1,404 @@
 import React from 'react';
 import {
   Document,
+  Font,
+  Link,
   Page,
   Text,
   View,
   StyleSheet,
 } from '@react-pdf/renderer';
+import { computeAtsLayoutPlan, resolveTargetRoleTitle } from './ats-scorer';
 import type { MasterProfile, TailoredResume } from './types';
 
+// Prevent @react-pdf/renderer from splitting technical words with hyphens (e.g., Post-greSQL)
+Font.registerHyphenationCallback((word) => [word]);
+
 /**
- * Hard-locked ATS PDF Rules (Section 5 of FresherATS Blueprint):
- * - 100% Selectable Vector Text via @react-pdf/renderer (never html2canvas).
- * - Strict Single-Column Layout: no sidebars, no photos, no icons, no skill bars, no multi-column tables.
- * - Built-in Helvetica font family.
- * - Name: 16pt bold.
- * - Uppercase section headers: 10.5pt bold with 1pt bottom border.
- * - Body text: 9.5pt.
- * - Margins: 32pt.
- * - Standard headers: SUMMARY, EDUCATION, EXPERIENCE, PROJECTS, TECHNICAL SKILLS, CERTIFICATIONS.
- * - 1-page guarantee: caps bullets to 3 per entry and truncates defensively to fit Letter/A4 cleanly.
+ * Strict ATS-Safe Fresher PDF Architecture (@react-pdf/renderer):
+ * - 100% selectable vector Helvetica text (no images, no icons, no sidebars, no tables).
+ * - Line 1: Candidate Full Name (18pt Bold).
+ * - Line 2: Dynamic Target Role Title (11pt Semibold — NEVER omitted).
+ * - Line 3: Single-line contact bar separated by ` | ` with clickable LinkedIn/GitHub/Portfolio URLs.
+ * - Smart Fresher Section Order:
+ *     1) PROFESSIONAL SUMMARY
+ *     2) TECHNICAL SKILLS
+ *     3) EXPERIENCE (auto-hidden when empty; single-line Role — Company, Location left | Dates right)
+ *     4) PROJECTS
+ *     5) EDUCATION (auto-drops secondary Class X/XII whole when needed for 1-page fit)
+ *     6) CERTIFICATIONS (compact 1-line entries inside bottom margin)
+ * - ZERO mid-word truncation and deterministic 1-page Auto-Fit Controller.
  */
 
-const styles = StyleSheet.create({
-  page: {
-    fontFamily: 'Helvetica',
-    fontSize: 9.5,
-    lineHeight: 1.28,
-    color: '#111827',
-    backgroundColor: '#FFFFFF',
-    paddingTop: 32,
-    paddingBottom: 32,
-    paddingLeft: 32,
-    paddingRight: 32,
-  },
-  header: {
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  name: {
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 16,
-    letterSpacing: 0.4,
-    color: '#000000',
-    marginBottom: 4,
-  },
-  contactLine: {
-    fontSize: 8.8,
-    color: '#374151',
-    marginBottom: 1.5,
-  },
-  section: {
-    marginTop: 7,
-  },
-  sectionHeader: {
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 10.5,
-    letterSpacing: 0.6,
-    color: '#000000',
-    borderBottomWidth: 1,
-    borderBottomColor: '#111827',
-    borderBottomStyle: 'solid',
-    paddingBottom: 1.5,
-    marginBottom: 4,
-    textTransform: 'uppercase',
-  },
-  bodyText: {
-    fontSize: 9.5,
-    color: '#1F2937',
-    textAlign: 'left',
-  },
-  entryBlock: {
-    marginBottom: 5,
-  },
-  entryTitleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-  },
-  entryTitle: {
-    fontFamily: 'Helvetica-Bold',
-    fontSize: 9.5,
-    color: '#000000',
-    flexShrink: 1,
-    paddingRight: 8,
-  },
-  entryMeta: {
-    fontSize: 8.8,
-    color: '#374151',
-  },
-  entrySubtitle: {
-    fontFamily: 'Helvetica-Oblique',
-    fontSize: 9,
-    color: '#374151',
-    marginBottom: 1.5,
-  },
-  bulletRow: {
-    flexDirection: 'row',
-    marginBottom: 1.5,
-    paddingLeft: 6,
-  },
-  bulletMark: {
-    width: 9,
-    fontSize: 9.5,
-    color: '#111827',
-  },
-  bulletText: {
-    flex: 1,
-    fontSize: 9.5,
-    color: '#1F2937',
-  },
-  skillLine: {
-    fontSize: 9.5,
-    color: '#1F2937',
-    marginBottom: 2,
-  },
-  skillLabel: {
-    fontFamily: 'Helvetica-Bold',
-    color: '#000000',
-  },
-  certLine: {
-    fontSize: 9.5,
-    color: '#1F2937',
-    marginBottom: 1.8,
-  },
-});
+function normalizeHref(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+}
 
-function trimText(value: string, maxChars: number): string {
-  const cleaned = value.replace(/\s+/g, ' ').trim();
-  if (cleaned.length <= maxChars) return cleaned;
-  return `${cleaned.slice(0, maxChars - 1).trimEnd()}.`;
+function cleanDisplayUrl(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^https?:\/\/(www\.)?/i, '')
+    .replace(/\/$/, '');
 }
 
 export interface AtsResumePdfProps {
   profile: MasterProfile;
   tailored: TailoredResume;
+  targetRoleTitle?: string;
 }
 
 export const AtsResumePdf: React.FC<AtsResumePdfProps> = ({
   profile,
   tailored,
+  targetRoleTitle,
 }) => {
-  const { basics, education, certifications } = profile;
-  const contactPrimary = [basics.location, basics.phone, basics.email]
-    .filter((v) => Boolean(v && v.trim()))
-    .join(' | ');
-  const contactLinks = [basics.linkedin, basics.github, basics.portfolio]
-    .filter((v) => Boolean(v && v.trim()))
-    .map((u) => (u ?? '').replace(/^https?:\/\/(www\.)?/, ''))
-    .join(' | ');
+  const plan = computeAtsLayoutPlan(profile, tailored);
+  const { basics } = profile;
 
-  const summary = trimText(tailored.summary || '', 260);
-  const experiences = (tailored.selectedExperience || []).slice(0, 3);
-  const projects = (tailored.selectedProjects || []).slice(0, 3);
+  const resolvedRole = resolveTargetRoleTitle(
+    targetRoleTitle || tailored.targetRoleTitle,
+    null,
+    basics.targetRole
+  );
+
+  const styles = StyleSheet.create({
+    page: {
+      fontFamily: 'Helvetica',
+      fontSize: plan.fontSize,
+      lineHeight: plan.lineHeight,
+      color: '#111827',
+      backgroundColor: '#FFFFFF',
+      paddingTop: plan.paddingY,
+      paddingBottom: plan.paddingY,
+      paddingLeft: plan.paddingX,
+      paddingRight: plan.paddingX,
+    },
+    header: {
+      textAlign: 'center',
+      marginBottom: plan.sectionGap + 2,
+    },
+    name: {
+      fontFamily: 'Helvetica-Bold',
+      fontSize: plan.nameSize,
+      lineHeight: 1.22,
+      letterSpacing: 0.3,
+      color: '#000000',
+      marginBottom: 4,
+    },
+    roleSubtitle: {
+      fontFamily: 'Helvetica-Bold',
+      fontSize: plan.roleSize,
+      lineHeight: 1.28,
+      color: '#1F2937',
+      marginBottom: 5,
+      letterSpacing: 0.2,
+    },
+    contactBar: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      alignItems: 'center',
+      lineHeight: 1.25,
+      fontSize: Math.max(8, plan.fontSize - 0.9),
+      color: '#374151',
+    },
+    contactLink: {
+      color: '#1E3A8A',
+      textDecoration: 'none',
+    },
+    contactSep: {
+      color: '#6B7280',
+      marginHorizontal: 3.5,
+    },
+    section: {
+      marginTop: plan.sectionGap,
+    },
+    sectionHeader: {
+      fontFamily: 'Helvetica-Bold',
+      fontSize: plan.sectionHeaderSize,
+      letterSpacing: 0.55,
+      color: '#000000',
+      borderBottomWidth: 0.75,
+      borderBottomColor: '#111827',
+      borderBottomStyle: 'solid',
+      paddingBottom: 1.5,
+      marginBottom: 3.5,
+      textTransform: 'uppercase',
+    },
+    bodyText: {
+      fontSize: plan.fontSize,
+      color: '#1F2937',
+      textAlign: 'left',
+    },
+    entryBlock: {
+      marginBottom: plan.entryGap,
+    },
+    entryTitleRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      marginBottom: 1.2,
+    },
+    entryTitle: {
+      fontFamily: 'Helvetica-Bold',
+      fontSize: plan.fontSize,
+      color: '#000000',
+      flexShrink: 1,
+      paddingRight: 8,
+    },
+    entryTitleRegular: {
+      fontFamily: 'Helvetica',
+      fontWeight: 'normal',
+      color: '#374151',
+    },
+    entryDate: {
+      fontFamily: 'Helvetica',
+      fontSize: Math.max(8, plan.fontSize - 0.5),
+      color: '#374151',
+      flexShrink: 0,
+    },
+    entrySubtitleRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      marginBottom: 1,
+    },
+    entrySubtitle: {
+      fontFamily: 'Helvetica-Oblique',
+      fontSize: Math.max(8.2, plan.fontSize - 0.4),
+      color: '#374151',
+      flexShrink: 1,
+      paddingRight: 8,
+    },
+    bulletRow: {
+      flexDirection: 'row',
+      marginBottom: 1.4,
+      paddingLeft: 5,
+    },
+    bulletMark: {
+      width: 9,
+      fontSize: plan.fontSize,
+      color: '#111827',
+    },
+    bulletText: {
+      flex: 1,
+      fontSize: plan.fontSize,
+      color: '#1F2937',
+    },
+    skillLine: {
+      fontSize: plan.fontSize,
+      color: '#1F2937',
+      marginBottom: 1.8,
+    },
+    skillLabel: {
+      fontFamily: 'Helvetica-Bold',
+      color: '#000000',
+    },
+    certLine: {
+      fontSize: Math.max(8.3, plan.fontSize - 0.2),
+      color: '#1F2937',
+      marginBottom: 1.5,
+    },
+    certTitle: {
+      fontFamily: 'Helvetica-Bold',
+      color: '#000000',
+    },
+    projectLink: {
+      fontSize: Math.max(8, plan.fontSize - 0.8),
+      color: '#1E3A8A',
+      textDecoration: 'none',
+      flexShrink: 0,
+    },
+  });
+
+  // Single-line contact segments separated by ` | `
+  const contactItems: Array<{ label: string; href?: string }> = [];
+  if (basics.phone?.trim()) contactItems.push({ label: basics.phone.trim() });
+  if (basics.email?.trim()) {
+    contactItems.push({
+      label: basics.email.trim(),
+      href: `mailto:${basics.email.trim()}`,
+    });
+  }
+  if (basics.linkedin?.trim()) {
+    contactItems.push({
+      label: cleanDisplayUrl(basics.linkedin),
+      href: normalizeHref(basics.linkedin),
+    });
+  }
+  if (basics.github?.trim()) {
+    contactItems.push({
+      label: cleanDisplayUrl(basics.github),
+      href: normalizeHref(basics.github),
+    });
+  }
+  if (basics.portfolio?.trim()) {
+    contactItems.push({
+      label: cleanDisplayUrl(basics.portfolio),
+      href: normalizeHref(basics.portfolio),
+    });
+  }
+  if (basics.location?.trim()) contactItems.push({ label: basics.location.trim() });
+
   const langs = (tailored.prioritizedSkills?.languages || []).filter(Boolean);
   const frameworks = (tailored.prioritizedSkills?.frameworks || []).filter(Boolean);
   const tools = (tailored.prioritizedSkills?.tools || []).filter(Boolean);
-  const certs = (certifications || []).slice(0, 4);
-  const edu = (education || []).slice(0, 2);
 
   return (
     <Document
-      title={`${basics.fullName || 'Candidate'} - Resume`}
+      title={`${basics.fullName || 'Candidate'} - ${resolvedRole}`}
       author={basics.fullName || 'FresherATS Candidate'}
-      subject="ATS-Optimized 1-Page Fresher Resume"
+      subject={`ATS-Optimized 1-Page Fresher Resume — ${resolvedRole}`}
       creator="FresherATS"
       producer="FresherATS (@react-pdf/renderer)"
     >
       <Page size="A4" style={styles.page} wrap={false}>
-        {/* Header */}
+        {/* Header: Name (18pt Bold) + Dynamic Target Role Title (11pt) + Contact Bar */}
         <View style={styles.header}>
           <Text style={styles.name}>{basics.fullName || 'Your Name'}</Text>
-          {contactPrimary ? (
-            <Text style={styles.contactLine}>{contactPrimary}</Text>
-          ) : null}
-          {contactLinks ? (
-            <Text style={styles.contactLine}>{contactLinks}</Text>
-          ) : null}
+          <Text style={styles.roleSubtitle}>{resolvedRole}</Text>
+          <View style={styles.contactBar}>
+            {contactItems.map((item, idx) => (
+              <React.Fragment key={`contact-${idx}`}>
+                {idx > 0 ? <Text style={styles.contactSep}>|</Text> : null}
+                {item.href ? (
+                  <Link src={item.href} style={styles.contactLink}>
+                    {item.label}
+                  </Link>
+                ) : (
+                  <Text>{item.label}</Text>
+                )}
+              </React.Fragment>
+            ))}
+          </View>
         </View>
 
-        {/* SUMMARY */}
-        {summary ? (
+        {/* 1) PROFESSIONAL SUMMARY */}
+        {plan.summary ? (
           <View style={styles.section}>
-            <Text style={styles.sectionHeader}>SUMMARY</Text>
-            <Text style={styles.bodyText}>{summary}</Text>
+            <Text style={styles.sectionHeader}>PROFESSIONAL SUMMARY</Text>
+            <Text style={styles.bodyText}>{plan.summary}</Text>
           </View>
         ) : null}
 
-        {/* EDUCATION */}
-        {edu.length > 0 ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>EDUCATION</Text>
-            {edu.map((item, idx) => (
-              <View key={`edu-${idx}`} style={styles.entryBlock}>
-                <View style={styles.entryTitleRow}>
-                  <Text style={styles.entryTitle}>{item.institution}</Text>
-                  <Text style={styles.entryMeta}>
-                    {[item.startYear, item.endYear].filter(Boolean).join(' - ')}
-                  </Text>
-                </View>
-                <View style={styles.entryTitleRow}>
-                  <Text style={styles.entrySubtitle}>{item.degree}</Text>
-                  {item.score ? (
-                    <Text style={styles.entryMeta}>{item.score}</Text>
-                  ) : null}
-                </View>
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        {/* EXPERIENCE */}
-        {experiences.length > 0 ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>EXPERIENCE</Text>
-            {experiences.map((exp, idx) => (
-              <View key={`exp-${idx}`} style={styles.entryBlock}>
-                <View style={styles.entryTitleRow}>
-                  <Text style={styles.entryTitle}>
-                    {exp.role} - {exp.company}
-                  </Text>
-                  <Text style={styles.entryMeta}>{exp.duration}</Text>
-                </View>
-                {exp.location ? (
-                  <Text style={styles.entrySubtitle}>{exp.location}</Text>
-                ) : null}
-                {(exp.bullets || []).slice(0, 3).map((bullet, bIdx) => (
-                  <View key={`exp-${idx}-b-${bIdx}`} style={styles.bulletRow}>
-                    <Text style={styles.bulletMark}>-</Text>
-                    <Text style={styles.bulletText}>
-                      {trimText(bullet, 130)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        {/* PROJECTS */}
-        {projects.length > 0 ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionHeader}>PROJECTS</Text>
-            {projects.map((proj, idx) => (
-              <View key={`proj-${idx}`} style={styles.entryBlock}>
-                <View style={styles.entryTitleRow}>
-                  <Text style={styles.entryTitle}>
-                    {proj.name}
-                    {proj.techStack && proj.techStack.length > 0
-                      ? ` | ${proj.techStack.slice(0, 6).join(', ')}`
-                      : ''}
-                  </Text>
-                  {proj.link ? (
-                    <Text style={styles.entryMeta}>
-                      {proj.link.replace(/^https?:\/\/(www\.)?/, '')}
-                    </Text>
-                  ) : null}
-                </View>
-                {(proj.bullets || []).slice(0, 3).map((bullet, bIdx) => (
-                  <View key={`proj-${idx}-b-${bIdx}`} style={styles.bulletRow}>
-                    <Text style={styles.bulletMark}>-</Text>
-                    <Text style={styles.bulletText}>
-                      {trimText(bullet, 130)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        {/* TECHNICAL SKILLS */}
+        {/* 2) TECHNICAL SKILLS */}
         {langs.length > 0 || frameworks.length > 0 || tools.length > 0 ? (
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>TECHNICAL SKILLS</Text>
             {langs.length > 0 ? (
               <Text style={styles.skillLine}>
-                <Text style={styles.skillLabel}>Languages: </Text>
+                <Text style={styles.skillLabel}>Programming &amp; Databases: </Text>
                 {langs.join(', ')}
               </Text>
             ) : null}
             {frameworks.length > 0 ? (
               <Text style={styles.skillLine}>
-                <Text style={styles.skillLabel}>Frameworks & Libraries: </Text>
+                <Text style={styles.skillLabel}>Frameworks &amp; Libraries: </Text>
                 {frameworks.join(', ')}
               </Text>
             ) : null}
             {tools.length > 0 ? (
               <Text style={styles.skillLine}>
-                <Text style={styles.skillLabel}>Tools & Platforms: </Text>
+                <Text style={styles.skillLabel}>BI, Cloud &amp; Tools: </Text>
                 {tools.join(', ')}
               </Text>
             ) : null}
           </View>
         ) : null}
 
-        {/* CERTIFICATIONS */}
-        {certs.length > 0 ? (
+        {/* 3) EXPERIENCE (auto-hidden if empty) */}
+        {plan.experiences.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionHeader}>EXPERIENCE</Text>
+            {plan.experiences.map((exp, idx) => (
+              <View key={`exp-${idx}`} style={styles.entryBlock}>
+                <View style={styles.entryTitleRow}>
+                  <Text style={styles.entryTitle}>
+                    {exp.role} — {exp.company}
+                    {exp.location ? (
+                      <Text style={styles.entryTitleRegular}>, {exp.location}</Text>
+                    ) : null}
+                  </Text>
+                  <Text style={styles.entryDate}>{exp.duration}</Text>
+                </View>
+                {exp.bullets.map((bullet, bIdx) => (
+                  <View key={`exp-${idx}-b-${bIdx}`} style={styles.bulletRow}>
+                    <Text style={styles.bulletMark}>•</Text>
+                    <Text style={styles.bulletText}>{bullet}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* 4) PROJECTS */}
+        {plan.projects.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionHeader}>PROJECTS</Text>
+            {plan.projects.map((proj, idx) => (
+              <View key={`proj-${idx}`} style={styles.entryBlock}>
+                <View style={styles.entryTitleRow}>
+                  <Text style={styles.entryTitle}>
+                    {proj.name}
+                    {proj.techStack && proj.techStack.length > 0 ? (
+                      <Text style={styles.entryTitleRegular}>
+                        {' '}
+                        | {proj.techStack.slice(0, 6).join(', ')}
+                      </Text>
+                    ) : null}
+                  </Text>
+                  {proj.link ? (
+                    <Link src={normalizeHref(proj.link)} style={styles.projectLink}>
+                      {cleanDisplayUrl(proj.link)}
+                    </Link>
+                  ) : null}
+                </View>
+                {proj.bullets.map((bullet, bIdx) => (
+                  <View key={`proj-${idx}-b-${bIdx}`} style={styles.bulletRow}>
+                    <Text style={styles.bulletMark}>•</Text>
+                    <Text style={styles.bulletText}>{bullet}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* 5) EDUCATION */}
+        {plan.education.length > 0 ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionHeader}>EDUCATION</Text>
+            {plan.education.map((item, idx) => (
+              <View key={`edu-${idx}`} style={styles.entryBlock}>
+                <View style={styles.entryTitleRow}>
+                  <Text style={styles.entryTitle}>{item.institution}</Text>
+                  <Text style={styles.entryDate}>
+                    {[item.startYear, item.endYear].filter(Boolean).join(' – ')}
+                  </Text>
+                </View>
+                <View style={styles.entrySubtitleRow}>
+                  <Text style={styles.entrySubtitle}>{item.degree}</Text>
+                  {item.score ? (
+                    <Text style={styles.entryDate}>{item.score}</Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {/* 6) CERTIFICATIONS (guaranteed inside bottom margin) */}
+        {plan.certifications.length > 0 ? (
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>CERTIFICATIONS</Text>
-            {certs.map((cert, idx) => (
+            {plan.certifications.map((cert, idx) => (
               <Text key={`cert-${idx}`} style={styles.certLine}>
-                - {cert.name}
-                {cert.issuer ? ` — ${cert.issuer}` : ''}
-                {cert.year ? ` (${cert.year})` : ''}
+                <Text style={styles.certTitle}>{cert.name}</Text>
+                {cert.issuer ? ` (${cert.issuer}${cert.year ? `, ${cert.year}` : ''})` : ''}
+                {cert.focus ? `: ${cert.focus}` : ''}
               </Text>
             ))}
           </View>

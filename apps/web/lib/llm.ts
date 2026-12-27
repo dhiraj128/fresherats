@@ -1,6 +1,8 @@
 import {
   ZERO_HALLUCINATION_TAILOR_SYSTEM_PROMPT,
   extractKeywordsFromText,
+  normalizeCompleteSentence,
+  resolveTargetRoleTitle,
   scoreResumeAgainstJd,
   scoreTailoredAgainstJd,
   type InterviewPrepKit,
@@ -283,12 +285,12 @@ function deterministicTailor(
     .slice(0, 3)
     .map(({ proj }) => ({
       ...proj,
-      bullets: proj.bullets.slice(0, 3).map((b) => clip(b, 130)),
+      bullets: proj.bullets.slice(0, 3).map(normalizeCompleteSentence).filter(Boolean),
     }));
 
   const selectedExperience = profile.experience.slice(0, 3).map((exp) => ({
     ...exp,
-    bullets: exp.bullets.slice(0, 3).map((b) => clip(b, 130)),
+    bullets: exp.bullets.slice(0, 4).map(normalizeCompleteSentence).filter(Boolean),
   }));
 
   const prioritizeList = (items: string[]) =>
@@ -304,12 +306,18 @@ function deterministicTailor(
     tools: prioritizeList(profile.skills.tools),
   };
 
-  const degree = profile.education[0]?.degree || 'Computer Science fresher';
+  const targetRoleTitle = resolveTargetRoleTitle(null, jobTitle, profile.basics.targetRole);
+  const degree = profile.education[0]?.degree || 'Computer Science graduate';
   const topMatched = baseline.matchedKeywords.slice(0, 6).join(', ');
-  const summary = clip(
-    `${degree} experienced with ${topMatched || 'full-stack software development'}. Focused on shipping reliable, tested systems aligned with ${companyName}'s ${jobTitle} role.`,
-    260
-  );
+  const topProject = rankProjects[0]?.name;
+  const summaryParts = [
+    `${degree} targeting ${targetRoleTitle} roles with hands-on proficiency in ${topMatched || 'software engineering and problem solving'}.`,
+    topProject
+      ? `Built ${topProject} alongside practical academic and internship work focused on reliability, clean architecture, and measurable outcomes.`
+      : 'Brings disciplined engineering fundamentals, clear documentation habits, and practical project delivery experience.',
+    `Ready to contribute immediately to ${companyName}'s engineering initiatives.`,
+  ];
+  const summary = summaryParts.join(' ');
 
   const afterScore = scoreTailoredAgainstJd(
     profile,
@@ -321,10 +329,9 @@ function deterministicTailor(
     extraSkills
   );
 
-  const topProject = rankProjects[0]?.name;
   const coldEmailDraft = `Hi ${companyName} Hiring Team — I am ${
     profile.basics.fullName || 'a recent engineering graduate'
-  } applying for the ${jobTitle} role. ${
+  } applying for the ${targetRoleTitle} role. ${
     topProject
       ? `Recently, I built ${topProject} using ${(rankProjects[0]?.techStack || []).slice(0, 4).join(', ')}. `
       : ''
@@ -333,6 +340,7 @@ function deterministicTailor(
   }. Would love the chance to connect!`;
 
   return {
+    targetRoleTitle,
     atsScoreBefore: baseline.score,
     atsScoreAfter: Math.max(baseline.score, afterScore.score),
     matchedKeywords: afterScore.matchedKeywords,
@@ -354,9 +362,10 @@ export async function tailorResumeWithZeroHallucination(params: {
 }): Promise<{ tailored: TailoredResume; usedFallback: boolean }> {
   const { profile, jdText, companyName, jobTitle, extraSkills = [] } = params;
   const baseline = scoreResumeAgainstJd(profile, jdText, extraSkills);
+  const cleanTargetRole = resolveTargetRoleTitle(null, jobTitle, profile.basics.targetRole);
 
   try {
-    const userPrompt = `TARGET ROLE: ${jobTitle} at ${companyName}
+    const userPrompt = `TARGET ROLE: ${cleanTargetRole} at ${companyName}
 BASELINE_ATS_SCORE: ${baseline.score}
 MATCHED_KEYWORDS: ${JSON.stringify(baseline.matchedKeywords)}
 MISSING_SKILLS_FROM_PROFILE: ${JSON.stringify(baseline.missingSkills)}
@@ -369,13 +378,14 @@ ${jdText.slice(0, 12000)}
 
 Return ONLY valid JSON matching this EXACT nested schema (do not return flat string arrays for projects/experience/skills):
 {
+  "targetRoleTitle": "${cleanTargetRole}",
   "atsScoreBefore": ${baseline.score},
   "atsScoreAfter": ${baseline.score},
   "matchedKeywords": ["..."],
   "missingSkills": ["..."],
-  "summary": "string <= 260 chars",
-  "selectedExperience": [{ "company": "", "role": "", "location": "", "duration": "", "bullets": ["<= 130 chars"] }],
-  "selectedProjects": [{ "name": "", "techStack": [""], "link": "", "bullets": ["<= 130 chars"] }],
+  "summary": "260-340 chars, 2-3 COMPLETE sentences ending with periods, tailored to ${cleanTargetRole}",
+  "selectedExperience": [{ "company": "", "role": "", "location": "", "duration": "", "bullets": ["12-22 word complete sentence ending with a period."] }],
+  "selectedProjects": [{ "name": "", "techStack": [""], "link": "", "bullets": ["12-22 word complete sentence ending with a period."] }],
   "prioritizedSkills": { "languages": [""], "frameworks": [""], "tools": [""] },
   "coldEmailDraft": "3-4 crisp sentences grounded strictly in real projects"
 }`;
@@ -399,7 +409,10 @@ Return ONLY valid JSON matching this EXACT nested schema (do not return flat str
           name: p.name,
           techStack: Array.isArray(p.techStack) ? p.techStack : [],
           link: p.link ?? '',
-          bullets: (Array.isArray(p.bullets) ? p.bullets : []).slice(0, 3).map((b) => clip(String(b), 130)),
+          bullets: (Array.isArray(p.bullets) ? p.bullets : [])
+            .slice(0, 3)
+            .map((b) => normalizeCompleteSentence(String(b)))
+            .filter(Boolean),
         }));
       const sanitizedExp = (rawExp.length ? rawExp : profile.experience)
         .slice(0, 3)
@@ -408,7 +421,10 @@ Return ONLY valid JSON matching this EXACT nested schema (do not return flat str
           role: e.role,
           location: e.location ?? '',
           duration: e.duration ?? '',
-          bullets: (Array.isArray(e.bullets) ? e.bullets : []).slice(0, 3).map((b) => clip(String(b), 130)),
+          bullets: (Array.isArray(e.bullets) ? e.bullets : [])
+            .slice(0, 4)
+            .map((b) => normalizeCompleteSentence(String(b)))
+            .filter(Boolean),
         }));
 
       // Re-verify honest skill matching deterministically to prevent hallucinated scores
@@ -439,7 +455,7 @@ Return ONLY valid JSON matching this EXACT nested schema (do not return flat str
         tools: safeSkills.tools.length ? safeSkills.tools : profile.skills.tools,
       };
 
-      const summary = clip(result.summary, 260);
+      const summary = normalizeCompleteSentence(result.summary);
       const checked = scoreTailoredAgainstJd(
         profile,
         summary,
@@ -452,6 +468,11 @@ Return ONLY valid JSON matching this EXACT nested schema (do not return flat str
 
       return {
         tailored: {
+          targetRoleTitle: resolveTargetRoleTitle(
+            result.targetRoleTitle,
+            cleanTargetRole,
+            profile.basics.targetRole
+          ),
           atsScoreBefore: baseline.score,
           atsScoreAfter: Math.max(baseline.score, checked.score),
           matchedKeywords: checked.matchedKeywords,

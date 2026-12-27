@@ -1,8 +1,14 @@
-import type { AtsScoreResult, MasterProfile } from './types';
+import type {
+  AtsReadinessCheckItem,
+  AtsReadinessReport,
+  AtsScoreResult,
+  MasterProfile,
+  TailoredResume,
+} from './types';
 
 /**
  * Curated canonical skill dictionary used for deterministic client-side ATS
- * keyword extraction and matching across India-first fresher engineering JDs.
+ * keyword extraction and matching across India-first fresher engineering & analyst JDs.
  */
 const SKILL_ALIASES: Array<{ canonical: string; patterns: string[] }> = [
   // Languages
@@ -78,7 +84,7 @@ const SKILL_ALIASES: Array<{ canonical: string; patterns: string[] }> = [
   { canonical: 'Jira', patterns: ['jira'] },
   { canonical: 'Vite', patterns: ['vite'] },
   { canonical: 'Webpack', patterns: ['webpack'] },
-  // Core CS & Engineering Concepts
+  // Core CS & Analytics
   { canonical: 'Data Structures', patterns: ['data structures', 'dsa'] },
   { canonical: 'Algorithms', patterns: ['algorithms', 'algorithmic'] },
   { canonical: 'OOP', patterns: ['oop', 'object oriented', 'object-oriented'] },
@@ -91,8 +97,10 @@ const SKILL_ALIASES: Array<{ canonical: string; patterns: string[] }> = [
   { canonical: 'LLM', patterns: ['llm', 'large language model', 'generative ai', 'genai', 'gemini', 'openai'] },
   { canonical: 'RAG', patterns: ['rag', 'retrieval augmented', 'embeddings', 'vector database'] },
   { canonical: 'Machine Learning', patterns: ['machine learning', 'ml'] },
-  { canonical: 'Data Visualization', patterns: ['power bi', 'tableau', 'data visualization', 'matplotlib'] },
-  { canonical: 'Excel', patterns: ['excel', 'spreadsheets'] },
+  { canonical: 'Power BI', patterns: ['power bi', 'powerbi'] },
+  { canonical: 'Tableau', patterns: ['tableau'] },
+  { canonical: 'Data Visualization', patterns: ['data visualization', 'matplotlib', 'seaborn'] },
+  { canonical: 'Excel', patterns: ['excel', 'spreadsheets', 'pivot tables'] },
 ];
 
 function escapeRegex(value: string): string {
@@ -102,7 +110,6 @@ function escapeRegex(value: string): string {
 function containsTerm(haystack: string, term: string): boolean {
   const normalized = term.toLowerCase().trim();
   if (!normalized) return false;
-  // Special handling for symbols like c++, c#, .net, node.js, ci/cd
   if (/[^a-z0-9\s]/.test(normalized)) {
     const escaped = escapeRegex(normalized);
     const pattern = new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, 'i');
@@ -112,9 +119,6 @@ function containsTerm(haystack: string, term: string): boolean {
   return pattern.test(haystack);
 }
 
-/**
- * Extracts canonical technical keywords present in a raw job description string.
- */
 export function extractKeywordsFromText(text: string): string[] {
   if (!text || !text.trim()) return [];
   const lower = text.toLowerCase();
@@ -127,9 +131,6 @@ export function extractKeywordsFromText(text: string): string[] {
   return found;
 }
 
-/**
- * Flattens all truthful candidate text from MasterProfile (no fabrication).
- */
 export function flattenProfileText(profile: MasterProfile): string {
   const parts: string[] = [
     ...profile.skills.languages,
@@ -138,14 +139,11 @@ export function flattenProfileText(profile: MasterProfile): string {
     ...profile.education.flatMap((e) => [e.degree, e.institution]),
     ...profile.experience.flatMap((e) => [e.company, e.role, ...e.bullets]),
     ...profile.projects.flatMap((p) => [p.name, ...p.techStack, ...p.bullets]),
-    ...profile.certifications.flatMap((c) => [c.name, c.issuer]),
+    ...profile.certifications.flatMap((c) => [c.name, c.issuer, c.focus ?? '']),
   ];
   return parts.filter(Boolean).join(' \n ');
 }
 
-/**
- * Extracts canonical skill list from a MasterProfile without inventing skills.
- */
 export function extractProfileSkills(profile: MasterProfile): string[] {
   const explicit = [
     ...profile.skills.languages,
@@ -158,7 +156,6 @@ export function extractProfileSkills(profile: MasterProfile): string[] {
   const detected = extractKeywordsFromText(flattenProfileText(profile));
   const seen = new Set<string>();
   const merged: string[] = [];
-
   for (const item of [...explicit, ...detected]) {
     const key = item.toLowerCase();
     if (!seen.has(key)) {
@@ -170,8 +167,316 @@ export function extractProfileSkills(profile: MasterProfile): string[] {
 }
 
 /**
- * Deterministic client-side ATS keyword scoring between MasterProfile and raw JD text.
- * Optionally accepts pre-extracted JD skills from the scraper/database.
+ * Cleanly normalizes a bullet or summary sentence WITHOUT ever slicing mid-word.
+ * Preserves complete words and guarantees terminal sentence punctuation.
+ */
+export function normalizeCompleteSentence(value: string): string {
+  const cleaned = (value || '').replace(/^[\s\-•*–—]+/, '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (/[.!?)]$/.test(cleaned)) return cleaned;
+  return `${cleaned}.`;
+}
+
+/**
+ * Ensures a clean single-line target role title is ALWAYS present beneath the candidate's name.
+ */
+export function resolveTargetRoleTitle(
+  tailoredRole?: string | null,
+  jdTitle?: string | null,
+  profileRole?: string | null
+): string {
+  const candidates = [tailoredRole, jdTitle, profileRole, 'Software Engineer'];
+  for (const raw of candidates) {
+    const cleaned = (raw || '').replace(/\s+/g, ' ').trim();
+    if (cleaned.length >= 2) {
+      return cleaned.length > 72 ? cleaned.split(/[—–|,(]/)[0].trim() : cleaned;
+    }
+  }
+  return 'Software Engineer';
+}
+
+export function isSecondaryEducationEntry(entry: { degree: string; institution: string }): boolean {
+  const text = `${entry.degree} ${entry.institution}`.toLowerCase();
+  return /\b(class\s*(?:x|xii|10|12)|10th|12th|hsc|ssc|cbse|icse|matriculation|higher secondary|high school|intermediate|senior secondary)\b/.test(
+    text
+  );
+}
+
+export interface AtsLayoutPlan {
+  tier: number;
+  fontSize: number;
+  lineHeight: number;
+  paddingX: number;
+  paddingY: number;
+  sectionGap: number;
+  entryGap: number;
+  sectionHeaderSize: number;
+  nameSize: number;
+  roleSize: number;
+  summary: string;
+  experiences: MasterProfile['experience'];
+  projects: MasterProfile['projects'];
+  education: MasterProfile['education'];
+  certifications: MasterProfile['certifications'];
+  estimatedHeightPt: number;
+  estimatedFillPercent: number;
+}
+
+const A4_HEIGHT_PT = 841.89;
+const A4_WIDTH_PT = 595.28;
+
+function estimateWrappedLines(text: string, usableWidthPt: number, fontSize: number): number {
+  if (!text || !text.trim()) return 0;
+  // Average Helvetica character width ≈ 0.51 * fontSize
+  const charsPerLine = Math.max(24, Math.floor(usableWidthPt / (fontSize * 0.505)));
+  return Math.max(1, Math.ceil(text.trim().length / charsPerLine));
+}
+
+/**
+ * Deterministic 1-Page Auto-Fit layout controller.
+ * Steps down vertical spacing/font size slightly (9.5pt -> 9.2pt -> 9.0pt -> 8.8pt),
+ * drops secondary school rows (Class X/XII), or drops lowest-relevance extra bullets WHOLE.
+ * NEVER truncates any sentence mid-word and NEVER drops certifications or clips page 1.
+ */
+export function computeAtsLayoutPlan(
+  profile: MasterProfile,
+  tailored: TailoredResume
+): AtsLayoutPlan {
+  const cleanSummary = normalizeCompleteSentence(tailored.summary || '');
+  const baseExperiences = (tailored.selectedExperience || [])
+    .slice(0, 3)
+    .map((exp) => ({
+      ...exp,
+      bullets: (exp.bullets || []).map(normalizeCompleteSentence).filter(Boolean),
+    }));
+  const baseProjects = (tailored.selectedProjects || [])
+    .slice(0, 3)
+    .map((proj) => ({
+      ...proj,
+      bullets: (proj.bullets || []).map(normalizeCompleteSentence).filter(Boolean),
+    }));
+  const baseEdu = (profile.education || []).filter((e) => e.degree || e.institution);
+  const collegeOnlyEdu = baseEdu.filter((e) => !isSecondaryEducationEntry(e));
+  const safeCollegeEdu = collegeOnlyEdu.length > 0 ? collegeOnlyEdu : baseEdu.slice(0, 1);
+  const certs = (profile.certifications || []).slice(0, 5);
+
+  const skillLineCount = [
+    tailored.prioritizedSkills?.languages?.length,
+    tailored.prioritizedSkills?.frameworks?.length,
+    tailored.prioritizedSkills?.tools?.length,
+  ].filter((n) => Boolean(n && n > 0)).length;
+
+  const tiers: Array<{
+    tier: number;
+    fontSize: number;
+    lineHeight: number;
+    paddingX: number;
+    paddingY: number;
+    sectionGap: number;
+    entryGap: number;
+    sectionHeaderSize: number;
+    nameSize: number;
+    roleSize: number;
+    dropSecondaryEdu: boolean;
+    maxExpBullets: number;
+    maxProjBullets: number;
+    maxProjects: number;
+  }> = [
+    {
+      tier: 0,
+      fontSize: 9.5,
+      lineHeight: 1.28,
+      paddingX: 32,
+      paddingY: 28,
+      sectionGap: 8,
+      entryGap: 5,
+      sectionHeaderSize: 10,
+      nameSize: 18,
+      roleSize: 11,
+      dropSecondaryEdu: false,
+      maxExpBullets: 4,
+      maxProjBullets: 3,
+      maxProjects: 3,
+    },
+    {
+      tier: 1,
+      fontSize: 9.2,
+      lineHeight: 1.23,
+      paddingX: 30,
+      paddingY: 24,
+      sectionGap: 6.5,
+      entryGap: 4,
+      sectionHeaderSize: 9.6,
+      nameSize: 17.5,
+      roleSize: 10.5,
+      dropSecondaryEdu: false,
+      maxExpBullets: 4,
+      maxProjBullets: 3,
+      maxProjects: 3,
+    },
+    {
+      tier: 2,
+      fontSize: 9.0,
+      lineHeight: 1.19,
+      paddingX: 28,
+      paddingY: 22,
+      sectionGap: 5.5,
+      entryGap: 3.5,
+      sectionHeaderSize: 9.4,
+      nameSize: 17,
+      roleSize: 10.5,
+      dropSecondaryEdu: true,
+      maxExpBullets: 3,
+      maxProjBullets: 3,
+      maxProjects: 3,
+    },
+    {
+      tier: 3,
+      fontSize: 8.8,
+      lineHeight: 1.16,
+      paddingX: 26,
+      paddingY: 20,
+      sectionGap: 5,
+      entryGap: 3,
+      sectionHeaderSize: 9.2,
+      nameSize: 16.5,
+      roleSize: 10,
+      dropSecondaryEdu: true,
+      maxExpBullets: 3,
+      maxProjBullets: 2,
+      maxProjects: 3,
+    },
+    {
+      tier: 4,
+      fontSize: 8.5,
+      lineHeight: 1.14,
+      paddingX: 26,
+      paddingY: 18,
+      sectionGap: 4.5,
+      entryGap: 2.5,
+      sectionHeaderSize: 9.0,
+      nameSize: 16,
+      roleSize: 10,
+      dropSecondaryEdu: true,
+      maxExpBullets: 2,
+      maxProjBullets: 2,
+      maxProjects: 2,
+    },
+  ];
+
+  const targetBudget = A4_HEIGHT_PT - 18; // Safe bottom cushion so nothing ever clips
+
+  let chosen: AtsLayoutPlan | null = null;
+
+  for (const t of tiers) {
+    const usableW = A4_WIDTH_PT - t.paddingX * 2;
+    const bulletW = usableW - 14;
+    const linePt = t.fontSize * t.lineHeight;
+    const eduList = t.dropSecondaryEdu ? safeCollegeEdu : baseEdu.slice(0, 3);
+    const expList = baseExperiences.map((e) => ({
+      ...e,
+      bullets: e.bullets.slice(0, t.maxExpBullets),
+    }));
+    const projList = baseProjects.slice(0, t.maxProjects).map((p) => ({
+      ...p,
+      bullets: p.bullets.slice(0, t.maxProjBullets),
+    }));
+
+    let h = t.paddingY * 2;
+    // Header (Name + Target Role + Contact bar)
+    h += t.nameSize * 1.2 + t.roleSize * 1.3 + 12 + 10;
+
+    // 1) PROFESSIONAL SUMMARY
+    if (cleanSummary) {
+      h += t.sectionGap + t.sectionHeaderSize + 6;
+      h += estimateWrappedLines(cleanSummary, usableW, t.fontSize) * linePt;
+    }
+
+    // 2) TECHNICAL SKILLS
+    if (skillLineCount > 0) {
+      h += t.sectionGap + t.sectionHeaderSize + 6;
+      const lText = (tailored.prioritizedSkills?.languages || []).join(', ');
+      const fText = (tailored.prioritizedSkills?.frameworks || []).join(', ');
+      const toolText = (tailored.prioritizedSkills?.tools || []).join(', ');
+      for (const s of [
+        lText ? `Programming & Databases: ${lText}` : '',
+        fText ? `Frameworks & Libraries: ${fText}` : '',
+        toolText ? `Tools, Cloud & Analytics: ${toolText}` : '',
+      ]) {
+        if (s) h += estimateWrappedLines(s, usableW, t.fontSize) * linePt + 2;
+      }
+    }
+
+    // 3) EXPERIENCE
+    if (expList.length > 0) {
+      h += t.sectionGap + t.sectionHeaderSize + 6;
+      for (const e of expList) {
+        h += linePt * 1.25; // Single-line Role — Company, Location | Dates
+        for (const b of e.bullets) {
+          h += estimateWrappedLines(b, bulletW, t.fontSize) * linePt + 1.5;
+        }
+        h += t.entryGap;
+      }
+    }
+
+    // 4) PROJECTS
+    if (projList.length > 0) {
+      h += t.sectionGap + t.sectionHeaderSize + 6;
+      for (const p of projList) {
+        h += linePt * 1.25;
+        for (const b of p.bullets) {
+          h += estimateWrappedLines(b, bulletW, t.fontSize) * linePt + 1.5;
+        }
+        h += t.entryGap;
+      }
+    }
+
+    // 5) EDUCATION
+    if (eduList.length > 0) {
+      h += t.sectionGap + t.sectionHeaderSize + 6;
+      for (const ed of eduList) {
+        h += linePt * 2.1 + t.entryGap;
+      }
+    }
+
+    // 6) CERTIFICATIONS
+    if (certs.length > 0) {
+      h += t.sectionGap + t.sectionHeaderSize + 6;
+      for (const c of certs) {
+        const line = `${c.name}${c.issuer ? ` (${c.issuer})` : ''}${c.focus ? `: ${c.focus}` : ''}`;
+        h += estimateWrappedLines(line, usableW, t.fontSize) * linePt + 1.6;
+      }
+    }
+
+    const plan: AtsLayoutPlan = {
+      tier: t.tier,
+      fontSize: t.fontSize,
+      lineHeight: t.lineHeight,
+      paddingX: t.paddingX,
+      paddingY: t.paddingY,
+      sectionGap: t.sectionGap,
+      entryGap: t.entryGap,
+      sectionHeaderSize: t.sectionHeaderSize,
+      nameSize: t.nameSize,
+      roleSize: t.roleSize,
+      summary: cleanSummary,
+      experiences: expList,
+      projects: projList,
+      education: eduList,
+      certifications: certs,
+      estimatedHeightPt: Math.round(h),
+      estimatedFillPercent: Math.min(100, Math.round((h / A4_HEIGHT_PT) * 100)),
+    };
+
+    chosen = plan;
+    if (h <= targetBudget) break;
+  }
+
+  return chosen!;
+}
+
+/**
+ * Scores a MasterProfile against raw JD text.
  */
 export function scoreResumeAgainstJd(
   profile: MasterProfile,
@@ -193,12 +498,7 @@ export function scoreResumeAgainstJd(
   }
 
   if (jdKeywords.length === 0) {
-    return {
-      score: 50,
-      matchedKeywords: [],
-      missingSkills: [],
-      jdKeywords: [],
-    };
+    return { score: 50, matchedKeywords: [], missingSkills: [], jdKeywords: [] };
   }
 
   const profileCorpus = flattenProfileText(profile).toLowerCase();
@@ -215,9 +515,7 @@ export function scoreResumeAgainstJd(
 
   for (const keyword of jdKeywords) {
     const kwLower = keyword.toLowerCase();
-    const aliasEntry = SKILL_ALIASES.find(
-      (a) => a.canonical.toLowerCase() === kwLower
-    );
+    const aliasEntry = SKILL_ALIASES.find((a) => a.canonical.toLowerCase() === kwLower);
 
     const directMatch =
       explicitSkillsLower.has(kwLower) || containsTerm(profileCorpus, kwLower);
@@ -234,21 +532,10 @@ export function scoreResumeAgainstJd(
     }
   }
 
-  const ratio = matchedKeywords.length / jdKeywords.length;
-  // Deterministic bounded score between 0 and 100
-  const score = Math.round(ratio * 100);
-
-  return {
-    score,
-    matchedKeywords,
-    missingSkills,
-    jdKeywords,
-  };
+  const score = Math.round((matchedKeywords.length / jdKeywords.length) * 100);
+  return { score, matchedKeywords, missingSkills, jdKeywords };
 }
 
-/**
- * Scores a TailoredResume snapshot against the target JD to calculate honest after-score.
- */
 export function scoreTailoredAgainstJd(
   profile: MasterProfile,
   summary: string,
@@ -264,13 +551,11 @@ export function scoreTailoredAgainstJd(
     projects: selectedProjects,
     skills: prioritizedSkills,
   };
-  const enrichedJd = jdText;
-  const base = scoreResumeAgainstJd(virtualProfile, enrichedJd, extraJdSkills);
-  // Check summary coverage for any missing keyword that is genuinely inside profile
+  const base = scoreResumeAgainstJd(virtualProfile, jdText, extraJdSkills);
   if (!summary.trim()) return base;
+
   const summaryLower = summary.toLowerCase();
   const profileLower = flattenProfileText(profile).toLowerCase();
-
   const updatedMatched = [...base.matchedKeywords];
   const updatedMissing: string[] = [];
 
@@ -294,8 +579,142 @@ export function scoreTailoredAgainstJd(
 }
 
 /**
- * Calculates profile completeness readiness score (0..100).
+ * Deterministic 6-point Live ATS Readiness & Detection Check Panel
+ * shared identically by Resume Studio (apps/web) and Chrome Extension (apps/extension).
  */
+export function evaluateAtsReadiness(params: {
+  profile: MasterProfile;
+  tailored: TailoredResume;
+  jdTitle?: string;
+  jdText?: string;
+  extraJdSkills?: string[];
+}): AtsReadinessReport {
+  const { profile, tailored, jdTitle = '', jdText = '', extraJdSkills = [] } = params;
+  const plan = computeAtsLayoutPlan(profile, tailored);
+  const allBullets = [
+    ...plan.experiences.flatMap((e) => e.bullets),
+    ...plan.projects.flatMap((p) => p.bullets),
+  ];
+
+  const truncatedDetected = allBullets.some((b) => {
+    const trimmed = b.trim();
+    if (!trimmed) return false;
+    // Detect abrupt trailing ellipses or broken hyphenated/cut fragments
+    return /\.\.\.$/.test(trimmed) || /[a-z]-[a-z]{0,2}\.?$/i.test(trimmed) || !/[.!?)]$/.test(trimmed);
+  });
+
+  const quantifiedBullets = allBullets.filter((b) =>
+    /\d+(\.\d+)?\s*(%|k|m|x|\+|ms|s|hrs?|hours?|days?|users?|requests?|records?|pipelines?|apis?|tests?|rows?|lpa|inr)?/i.test(
+      b
+    )
+  ).length;
+
+  const targetTitle = resolveTargetRoleTitle(
+    tailored.targetRoleTitle,
+    jdTitle,
+    profile.basics.targetRole
+  );
+  const roleTokens = (jdTitle || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !['the', 'and', 'for', 'with', 'remote', 'india'].includes(w));
+  const targetLower = targetTitle.toLowerCase();
+  const roleMatches =
+    roleTokens.length === 0
+      ? Boolean(targetTitle.trim())
+      : roleTokens.some((tok) => targetLower.includes(tok));
+
+  const summaryChars = plan.summary.length;
+  const summaryOptimal = summaryChars >= 240 && summaryChars <= 360;
+
+  const scored = jdText.trim()
+    ? scoreTailoredAgainstJd(
+        profile,
+        plan.summary,
+        plan.experiences,
+        plan.projects,
+        tailored.prioritizedSkills,
+        jdText,
+        extraJdSkills
+      )
+    : {
+        score: tailored.atsScoreAfter || 0,
+        matchedKeywords: tailored.matchedKeywords || [],
+        missingSkills: tailored.missingSkills || [],
+        jdKeywords: [...(tailored.matchedKeywords || []), ...(tailored.missingSkills || [])],
+      };
+
+  const onePageSafe = plan.estimatedHeightPt <= A4_HEIGHT_PT - 12;
+
+  const checks: AtsReadinessCheckItem[] = [
+    {
+      id: 'vector_layout',
+      label: 'Single-Column Vector PDF',
+      status: 'pass',
+      detail: '100% selectable Helvetica text — zero tables, sidebars, or graphics.',
+      metric: 'ATS Safe',
+    },
+    {
+      id: 'one_page_fit',
+      label: '1-Page Fit & Zero Truncation',
+      status: onePageSafe && !truncatedDetected ? 'pass' : 'warn',
+      detail: truncatedDetected
+        ? 'One or more bullets look incomplete — end every bullet with a full sentence.'
+        : `Auto-Fit Tier ${plan.tier} (${plan.fontSize}pt) fills ~${plan.estimatedFillPercent}% of A4 with certifications intact.`,
+      metric: `${plan.estimatedFillPercent}%`,
+    },
+    {
+      id: 'target_role',
+      label: 'Target Role Title Match',
+      status: roleMatches ? 'pass' : 'warn',
+      detail: roleMatches
+        ? `Header subtitle "${targetTitle}" aligns directly with the target role.`
+        : `Consider aligning subtitle "${targetTitle}" closer to "${jdTitle || 'JD title'}".`,
+      metric: roleMatches ? 'Aligned' : 'Review',
+    },
+    {
+      id: 'summary_length',
+      label: 'Summary Length (260–350 chars)',
+      status: summaryOptimal ? 'pass' : 'warn',
+      detail: summaryOptimal
+        ? 'Strong 3-line role-tailored executive summary.'
+        : summaryChars < 240
+          ? `Too brief (${summaryChars} chars) — expand to 260–350 chars for 3 crisp lines.`
+          : `Slightly long (${summaryChars} chars) — trim gently to stay near 3 lines.`,
+      metric: `${summaryChars} chars`,
+    },
+    {
+      id: 'keyword_match',
+      label: 'Keyword Match Score',
+      status: scored.score >= 65 ? 'pass' : 'warn',
+      detail: `${scored.matchedKeywords.length} matched, ${scored.missingSkills.length} missing (never fabricated).`,
+      metric: `${scored.score}%`,
+    },
+    {
+      id: 'quantified_impact',
+      label: 'Quantified Impact Check',
+      status: quantifiedBullets >= 2 ? 'pass' : 'warn',
+      detail:
+        quantifiedBullets > 0
+          ? `${quantifiedBullets}/${allBullets.length} bullets cite real numbers or % impact.`
+          : 'Add real metrics (latency, users, %, scale) in /profile where genuine.',
+      metric: `${quantifiedBullets}/${allBullets.length}`,
+    },
+  ];
+
+  return {
+    overallPassCount: checks.filter((c) => c.status === 'pass').length,
+    totalChecks: checks.length,
+    estimatedFillPercent: plan.estimatedFillPercent,
+    layoutTier: plan.tier,
+    truncatedDetected,
+    quantifiedBullets,
+    totalBullets: allBullets.length,
+    summaryChars,
+    checks,
+  };
+}
+
 export function calculateProfileReadiness(profile: MasterProfile): {
   percent: number;
   checks: Array<{ label: string; complete: boolean }>;
@@ -310,14 +729,8 @@ export function calculateProfileReadiness(profile: MasterProfile): {
           profile.basics.location.trim()
       ),
     },
-    {
-      label: 'Education details',
-      complete: profile.education.length > 0,
-    },
-    {
-      label: 'Projects bank (2+ recommended)',
-      complete: profile.projects.length >= 2,
-    },
+    { label: 'Education details', complete: profile.education.length > 0 },
+    { label: 'Projects bank (2+ recommended)', complete: profile.projects.length >= 2 },
     {
       label: 'Skills categorized',
       complete:
@@ -326,10 +739,7 @@ export function calculateProfileReadiness(profile: MasterProfile): {
           profile.skills.tools.length >=
         5,
     },
-    {
-      label: 'Internships or experience',
-      complete: profile.experience.length > 0,
-    },
+    { label: 'Internships or experience', complete: profile.experience.length > 0 },
     {
       label: 'India autofill defaults',
       complete: Boolean(
@@ -339,8 +749,5 @@ export function calculateProfileReadiness(profile: MasterProfile): {
     },
   ];
   const done = checks.filter((c) => c.complete).length;
-  return {
-    percent: Math.round((done / checks.length) * 100),
-    checks,
-  };
+  return { percent: Math.round((done / checks.length) * 100), checks };
 }

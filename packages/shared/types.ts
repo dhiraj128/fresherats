@@ -7,6 +7,7 @@ export interface MasterProfile {
     linkedin?: string;
     github?: string;
     portfolio?: string;
+    targetRole?: string;
   };
   education: Array<{
     degree: string;
@@ -37,6 +38,7 @@ export interface MasterProfile {
     name: string;
     issuer: string;
     year: string;
+    focus?: string;
   }>;
   autofillDefaults: {
     noticePeriod: string;
@@ -48,6 +50,7 @@ export interface MasterProfile {
 }
 
 export interface TailoredResume {
+  targetRoleTitle?: string;
   atsScoreBefore: number;
   atsScoreAfter: number;
   matchedKeywords: string[];
@@ -57,6 +60,32 @@ export interface TailoredResume {
   selectedProjects: MasterProfile['projects'];
   prioritizedSkills: MasterProfile['skills'];
   coldEmailDraft: string;
+}
+
+export interface AtsReadinessCheckItem {
+  id:
+    | 'vector_layout'
+    | 'one_page_fit'
+    | 'target_role'
+    | 'summary_length'
+    | 'keyword_match'
+    | 'quantified_impact';
+  label: string;
+  status: 'pass' | 'warn';
+  detail: string;
+  metric?: string;
+}
+
+export interface AtsReadinessReport {
+  overallPassCount: number;
+  totalChecks: number;
+  estimatedFillPercent: number;
+  layoutTier: number;
+  truncatedDetected: boolean;
+  quantifiedBullets: number;
+  totalBullets: number;
+  summaryChars: number;
+  checks: AtsReadinessCheckItem[];
 }
 
 export const ATS_PLATFORMS = [
@@ -321,6 +350,7 @@ export const EMPTY_MASTER_PROFILE: MasterProfile = {
     linkedin: '',
     github: '',
     portfolio: '',
+    targetRole: 'Software Engineer',
   },
   education: [],
   experience: [],
@@ -345,6 +375,8 @@ STRICT RULES:
 1. NEVER invent, add, or fabricate any skill, tool, language, company, metric, or project not explicitly present in MasterProfile.
 2. Select ONLY the 2 or 3 most relevant projects from MasterProfile that match the Job Description.
 3. Rewrite existing bullet points using strong action verbs and exact JD phrasing ONLY where the candidate genuinely performed that work.
-4. Keep strict 1-page budgets: summary <= 260 chars; max 3 bullets per experience/project; max 130 chars per bullet.
-5. List every required JD skill absent from MasterProfile inside missingSkills.
-6. Return ONLY valid JSON matching the TailoredResume interface.`;
+4. ZERO truncation: every bullet MUST be a COMPLETE grammatical sentence of 12-22 words ending with a period. Never cut words or leave trailing fragments.
+5. Summary MUST be 260-340 characters (2-3 complete sentences ending cleanly with periods) tailored specifically to the target role title.
+6. Set targetRoleTitle to the clean, concise target JD role title (e.g., "Software Engineer Intern" or "Data Analyst").
+7. List every required JD skill absent from MasterProfile inside missingSkills.
+8. Return ONLY valid JSON matching the exact TailoredResume interface.`;

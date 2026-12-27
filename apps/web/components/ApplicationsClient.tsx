@@ -89,7 +89,8 @@ export function ApplicationsClient() {
     await mod.downloadAtsPdf(
       profile,
       app.tailored_resume,
-      `${app.company_name}_${app.job_title}_ATS.pdf`
+      `${app.company_name}_${app.job_title}_ATS.pdf`,
+      app.tailored_resume.targetRoleTitle || app.job_title
     );
   };
 

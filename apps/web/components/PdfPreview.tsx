@@ -12,17 +12,25 @@ import { Button } from '@/components/ui/button';
 
 export async function generateAtsPdfBlob(
   profile: MasterProfile,
-  tailored: TailoredResume
+  tailored: TailoredResume,
+  targetRoleTitle?: string
 ): Promise<Blob> {
-  return pdf(<AtsResumePdf profile={profile} tailored={tailored} />).toBlob();
+  return pdf(
+    <AtsResumePdf
+      profile={profile}
+      tailored={tailored}
+      targetRoleTitle={targetRoleTitle}
+    />
+  ).toBlob();
 }
 
 export async function downloadAtsPdf(
   profile: MasterProfile,
   tailored: TailoredResume,
-  filename?: string
+  filename?: string,
+  targetRoleTitle?: string
 ): Promise<void> {
-  const blob = await generateAtsPdfBlob(profile, tailored);
+  const blob = await generateAtsPdfBlob(profile, tailored, targetRoleTitle);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   const safeName = (
@@ -41,13 +49,14 @@ interface PdfPreviewProps {
   profile: MasterProfile;
   tailored: TailoredResume;
   fileName?: string;
+  targetRoleTitle?: string;
 }
 
 /**
  * Pure-white floating 1-page vector PDF preview sheet rendered strictly via @react-pdf/renderer.
  * Zero html2canvas or rasterized screenshots.
  */
-export function PdfPreview({ profile, tailored, fileName }: PdfPreviewProps) {
+export function PdfPreview({ profile, tailored, fileName, targetRoleTitle }: PdfPreviewProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [rendering, setRendering] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +67,7 @@ export function PdfPreview({ profile, tailored, fileName }: PdfPreviewProps) {
     const timer = setTimeout(() => {
       setRendering(true);
       setError(null);
-      generateAtsPdfBlob(profile, tailored)
+      generateAtsPdfBlob(profile, tailored, targetRoleTitle)
         .then((blob) => {
           if (!active) return;
           currentUrl = URL.createObjectURL(blob);
@@ -79,7 +88,7 @@ export function PdfPreview({ profile, tailored, fileName }: PdfPreviewProps) {
       active = false;
       clearTimeout(timer);
     };
-  }, [profile, tailored]);
+  }, [profile, tailored, targetRoleTitle]);
 
   return (
     <div className="flex h-full flex-col">

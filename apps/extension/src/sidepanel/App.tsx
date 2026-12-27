@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ScanSearch, FileText, Wand2 } from 'lucide-react';
 import {
+  extractKeywordsFromText,
   scoreResumeAgainstJd,
   type MasterProfile,
   type TailoredResume,
@@ -24,7 +25,8 @@ export const App: React.FC = () => {
     score: number;
     matchedKeywords: string[];
     missingSkills: string[];
-  }>({ score: 0, matchedKeywords: [], missingSkills: [] });
+    extractedSkills: string[];
+  }>({ score: 0, matchedKeywords: [], missingSkills: [], extractedSkills: [] });
 
   useEffect(() => {
     chrome.runtime
@@ -57,12 +59,21 @@ export const App: React.FC = () => {
       if (resp?.ok && resp.job) {
         const scanned = resp.job as ScannedJobInfo;
         setJob(scanned);
+        const jdSkills = extractKeywordsFromText(scanned.jdText);
         if (profile) {
           const scored = scoreResumeAgainstJd(profile, scanned.jdText);
           setMatchResult({
             score: scored.score,
             matchedKeywords: scored.matchedKeywords,
             missingSkills: scored.missingSkills,
+            extractedSkills: scored.jdKeywords,
+          });
+        } else {
+          setMatchResult({
+            score: 0,
+            matchedKeywords: [],
+            missingSkills: jdSkills,
+            extractedSkills: jdSkills,
           });
         }
       } else {
@@ -165,6 +176,7 @@ export const App: React.FC = () => {
           score={matchResult.score}
           matchedKeywords={matchResult.matchedKeywords}
           missingSkills={matchResult.missingSkills}
+          extractedSkills={matchResult.extractedSkills}
           scanning={scanning}
           onScan={() => void handleScan()}
           onSwitchToResume={() => setTab('resume')}
