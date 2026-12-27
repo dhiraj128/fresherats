@@ -37,3 +37,6 @@ Thumbs.db
 
 # Local fallback runtime data
 .fresher-ats-local-data/
+
+# Local visual audit screenshots (never commit)
+audit-screenshots/

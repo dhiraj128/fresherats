@@ -39,6 +39,25 @@ interface ChromeRuntimeLike {
   };
 }
 
+const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
+
+function normalizeApiBaseUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return PROD_API_BASE;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith('.vercel.app')) return PROD_API_BASE;
+    if ((host === 'localhost' || host === '127.0.0.1') && parsed.port === '3000') {
+      return `http://${host}:3000`;
+    }
+    if (parsed.protocol === 'https:') return parsed.origin;
+  } catch {
+    // Fallback to canonical production URL
+  }
+  return PROD_API_BASE;
+}
+
 export default function ExtensionConnectPage() {
   const { user, loading: authLoading, signInWithGoogle, isConfigured } = useAuth();
   const [handshake, setHandshake] = useState<HandshakeState>('checking');
@@ -95,7 +114,7 @@ export default function ExtensionConnectPage() {
         {
           type: 'SYNC_SESSION',
           session: {
-            apiBaseUrl: window.location.origin,
+            apiBaseUrl: normalizeApiBaseUrl(window.location.origin),
             accessToken: user?.accessToken ?? null,
             userId: user?.id ?? '',
             userEmail: user?.email ?? '',
@@ -173,11 +192,11 @@ export default function ExtensionConnectPage() {
           return;
         }
 
-        setExtVersion(typeof resp.version === 'string' ? resp.version : '1.2.0');
+        setExtVersion(typeof resp.version === 'string' ? resp.version : '1.2.2');
         if (!user && isConfigured) {
           setHandshake('installed_signed_out');
           setStatusDetail(
-            `Extension v${resp.version ?? '1.2.0'} detected via live PONG. Sign in with Google to sync your session & Master Profile.`
+            `Extension v${resp.version ?? '1.2.2'} detected via live PONG. Sign in with Google to sync your session & Master Profile.`
           );
           return;
         }
@@ -191,14 +210,14 @@ export default function ExtensionConnectPage() {
         if (resp.hasSession && resp.hasProfile) {
           setHandshake('connected_synced');
           setStatusDetail(
-            `Connected & Synced with Extension v${resp.version ?? '1.2.0'} (${String(
+            `Connected & Synced with Extension v${resp.version ?? '1.2.2'} (${String(
               resp.userEmail || user?.email || 'active session'
             )}).`
           );
         } else {
           setHandshake('installed_signed_out');
           setStatusDetail(
-            `Extension v${resp.version ?? '1.2.0'} detected via live PONG. Click "Sync Session & Profile" below to pair.`
+            `Extension v${resp.version ?? '1.2.2'} detected via live PONG. Click "Sync Session & Profile" below to pair.`
           );
         }
       });
@@ -342,7 +361,7 @@ export default function ExtensionConnectPage() {
             step: '03',
             icon: <Puzzle className="h-5 w-5 text-[#34D399]" />,
             title: 'Auto-Sync & 1-Click Apply',
-            desc: 'Click "Sync Session & Profile" (or "Connect & Sync Profile" inside the side panel) and hit 1-Click Tailor & Autofill on any ATS job.',
+            desc: 'Click "Sync Session & Profile" (or "Connect & Sync Profile" inside the side panel) and hit Start 1-Click Apply Flow on any ATS job.',
           },
         ].map((item) => (
           <div key={item.step} className="glass-card rounded-xl p-5">

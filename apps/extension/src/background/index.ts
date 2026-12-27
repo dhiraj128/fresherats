@@ -1,7 +1,38 @@
 import type { MasterProfile } from '@fresher-ats/shared';
 
 export const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
-export const EXTENSION_VERSION = '1.2.1';
+export const EXTENSION_VERSION = '1.2.2';
+
+/**
+ * Permanently normalizes any API base URL:
+ * - Any `*.vercel.app` host (including temporary preview deployments like
+ *   `fresherats-f3ee-*-dhiraj128s-projects.vercel.app`) ALWAYS normalizes to
+ *   the canonical production origin `https://fresherats-f3ee.vercel.app`.
+ * - Allows `http://localhost:3000` for local development.
+ * - Allows non-vercel HTTPS custom production domains.
+ */
+export function normalizeApiBaseUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+    return PROD_API_BASE;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith('.vercel.app')) {
+      return PROD_API_BASE;
+    }
+    if ((host === 'localhost' || host === '127.0.0.1') && parsed.port === '3000') {
+      return `http://${host}:3000`;
+    }
+    if (parsed.protocol === 'https:') {
+      return parsed.origin;
+    }
+  } catch {
+    // Fall through to canonical prod URL
+  }
+  return PROD_API_BASE;
+}
 
 export interface StoredAuthSession {
   apiBaseUrl: string;
@@ -38,6 +69,12 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
   if (type === 'PING' || type === 'FRESHER_ATS_PING') {
     chrome.storage.local.get(['fresherAtsAuth'], (data) => {
       const auth = data.fresherAtsAuth as StoredAuthSession | undefined;
+      const healedBase = normalizeApiBaseUrl(auth?.apiBaseUrl);
+      if (auth && auth.apiBaseUrl !== healedBase) {
+        chrome.storage.local.set({
+          fresherAtsAuth: { ...auth, apiBaseUrl: healedBase },
+        });
+      }
       sendResponse({
         ok: true,
         pong: true,
@@ -47,7 +84,7 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
           auth?.masterProfile && auth.masterProfile.basics?.fullName?.trim()
         ),
         userEmail: auth?.userEmail ?? null,
-        apiBaseUrl: auth?.apiBaseUrl ?? PROD_API_BASE,
+        apiBaseUrl: healedBase,
         syncedAt: auth?.syncedAt ?? null,
       });
     });
@@ -56,9 +93,9 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
 
   if (type === 'SYNC_SESSION' || type === 'FRESHER_ATS_AUTH_SYNC') {
     const payload = message.session ?? message.payload ?? {};
-    const rawBase = typeof payload.apiBaseUrl === 'string' ? payload.apiBaseUrl.trim() : '';
-    const apiBaseUrl =
-      rawBase && /^https?:\/\//i.test(rawBase) ? rawBase.replace(/\/$/, '') : PROD_API_BASE;
+    const apiBaseUrl = normalizeApiBaseUrl(
+      typeof payload.apiBaseUrl === 'string' ? payload.apiBaseUrl : null
+    );
 
     chrome.storage.local.get(['fresherAtsAuth'], (existing) => {
       const prev = existing.fresherAtsAuth as StoredAuthSession | undefined;
@@ -98,6 +135,7 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
         sendResponse({
           ok: true,
           synced: true,
+          apiBaseUrl: session.apiBaseUrl,
           syncedAt: session.syncedAt,
           hasToken: Boolean(session.accessToken),
           hasProfile: Boolean(session.masterProfile),
@@ -152,8 +190,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     chrome.storage.local.get(['fresherAtsAuth'], async (data) => {
       const auth = data.fresherAtsAuth as StoredAuthSession | undefined;
-      // Never fall back to localhost in production builds
-      const baseUrl = (auth?.apiBaseUrl || PROD_API_BASE).replace(/\/$/, '');
+      const baseUrl = normalizeApiBaseUrl(auth?.apiBaseUrl);
+
+      // Self-heal stale preview URLs inside chrome.storage.local immediately
+      if (auth && auth.apiBaseUrl !== baseUrl) {
+        chrome.storage.local.set({
+          fresherAtsAuth: { ...auth, apiBaseUrl: baseUrl },
+        });
+      }
+
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -179,6 +224,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (res.ok && path === '/api/profile' && json.profile && auth) {
           const updated: StoredAuthSession = {
             ...auth,
+            apiBaseUrl: baseUrl,
             masterProfile: json.profile as MasterProfile,
             syncedAt: new Date().toISOString(),
           };

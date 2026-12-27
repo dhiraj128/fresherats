@@ -186,6 +186,50 @@ window.setInterval(() => {
 
 window.addEventListener('popstate', scheduleAutoCache);
 
+// Detect final application form submission and record timestamp per host for Step 4 confirmation
+async function recordSubmissionSignal(trigger: string) {
+  const host = window.location.hostname.toLowerCase();
+  try {
+    const data = await chrome.storage.local.get(['submittedJobsByHost']);
+    const map = (data.submittedJobsByHost as Record<string, { url: string; submittedAt: string; trigger: string }>) || {};
+    map[host] = {
+      url: window.location.href,
+      submittedAt: new Date().toISOString(),
+      trigger,
+    };
+    await chrome.storage.local.set({ submittedJobsByHost: map });
+  } catch {
+    // Best-effort tracking signal
+  }
+}
+
+document.addEventListener(
+  'submit',
+  (ev) => {
+    const form = ev.target as HTMLFormElement | null;
+    if (!form) return;
+    const text = (form.textContent || '').toLowerCase();
+    if (/resume|cv|application|linkedin|email|phone/.test(text)) {
+      void recordSubmissionSignal('form_submit');
+    }
+  },
+  true
+);
+
+document.addEventListener(
+  'click',
+  (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const btn = target?.closest('button, input[type="submit"]') as HTMLElement | null;
+    if (!btn) return;
+    const label = (btn.textContent || (btn as HTMLInputElement).value || '').trim();
+    if (/^(submit|submit application|complete application|finish application)$/i.test(label)) {
+      void recordSubmissionSignal('submit_button');
+    }
+  },
+  true
+);
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const adapter = getActiveAdapter();
 

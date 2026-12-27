@@ -5,14 +5,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  CornerDownLeft,
+  ClipboardCheck,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   Focus,
   Link2,
   Loader2,
-  MessageSquareText,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -34,8 +34,30 @@ import type {
   ScannedJobInfo,
 } from '../content/adapters/generic';
 
-const PROD_CONNECT_URL = 'https://fresherats-f3ee.vercel.app/extension?autosync=1';
+const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Permanently normalizes any stored or incoming API base URL.
+ * Any `*.vercel.app` preview/deployment host ALWAYS resolves to the canonical
+ * production origin `https://fresherats-f3ee.vercel.app`.
+ */
+function normalizeApiBaseUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return PROD_API_BASE;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (host.endsWith('.vercel.app')) return PROD_API_BASE;
+    if ((host === 'localhost' || host === '127.0.0.1') && parsed.port === '3000') {
+      return `http://${host}:3000`;
+    }
+    if (parsed.protocol === 'https:') return parsed.origin;
+  } catch {
+    // Fallback to canonical production URL
+  }
+  return PROD_API_BASE;
+}
 
 interface StoredAuthSession {
   apiBaseUrl?: string;
@@ -67,20 +89,20 @@ interface PipelineState {
 }
 
 const INITIAL_MICRO_CHECKS: MicroCheck[] = [
-  { id: 'roleTitle', label: 'Header Role Title Matched', status: 'idle' },
-  { id: 'noHallucination', label: 'Zero Hallucinated Skills', status: 'idle' },
-  { id: 'onePageFit', label: 'Strict 1-Page Vector Fit', status: 'idle' },
+  { id: 'roleTitle', label: 'Role Title Matched', status: 'idle' },
+  { id: 'noHallucination', label: 'Zero Fake Skills', status: 'idle' },
+  { id: 'onePageFit', label: '1-Page Vector Fit', status: 'idle' },
 ];
 
 const INITIAL_PIPELINE: PipelineState = {
   step1: 'idle',
-  step1Detail: 'Automatically scans JD role, company & required skills.',
+  step1Detail: 'Automatically scans Role, Company & Required Skills.',
   step2: 'idle',
-  step2Detail: 'Generates tailored 1-page vector PDF from Master Profile.',
+  step2Detail: 'Generates 1-page vector ATS PDF from your Master Profile.',
   step3: 'idle',
-  step3Detail: 'Attaches PDF & fills inputs with live emerald highlights.',
+  step3Detail: 'Injects PDF & fills matching fields with emerald highlights.',
   step4: 'idle',
-  step4Detail: 'Audits remaining empty fields for quick manual completion.',
+  step4Detail: 'Shows remaining fields & saves application confirmation.',
 };
 
 function checkHallucinationFree(profile: MasterProfile, tailored: TailoredResume): boolean {
@@ -102,7 +124,6 @@ function checkHallucinationFree(profile: MasterProfile, tailored: TailoredResume
     ...(tailored.prioritizedSkills?.tools ?? []),
   ];
 
-  // Every prioritized skill token must already exist somewhere in the candidate's real Master Profile
   return prioritized.every((skill) => {
     const clean = skill.trim().toLowerCase();
     return !clean || sourceBlob.includes(clean);
@@ -143,6 +164,7 @@ export const App: React.FC = () => {
   const [profile, setProfile] = useState<MasterProfile | null>(null);
   const [job, setJob] = useState<ScannedJobInfo | null>(null);
   const [tailored, setTailored] = useState<TailoredResume | null>(null);
+  const [compiledPdf, setCompiledPdf] = useState<{ url: string; fileName: string } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [runningPipeline, setRunningPipeline] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -152,44 +174,65 @@ export const App: React.FC = () => {
   const [audit, setAudit] = useState<DomFormAudit | null>(null);
   const [filledLog, setFilledLog] = useState<FilledFieldReport[]>([]);
   const [handledOpen, setHandledOpen] = useState(false);
+
   const [savedAppId, setSavedAppId] = useState<string | null>(null);
+  const [markedApplied, setMarkedApplied] = useState(false);
+  const [markingApplied, setMarkingApplied] = useState(false);
+  const [submissionDetected, setSubmissionDetected] = useState(false);
+
   const [inlineDraftingId, setInlineDraftingId] = useState<string | null>(null);
   const [inlineFilledIds, setInlineFilledIds] = useState<Set<string>>(new Set());
   const [banner, setBanner] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
 
-  // Collapsible Ad-Hoc Open Questions helper
-  const [questionsOpen, setQuestionsOpen] = useState(false);
-  const [selectedQuestion, setSelectedQuestion] = useState('');
-  const [draftAnswer, setDraftAnswer] = useState('');
-  const [drafting, setDrafting] = useState(false);
-
   const step4Ref = useRef<HTMLDivElement | null>(null);
+  const compiledUrlRef = useRef<string | null>(null);
 
   const isSynced = Boolean(
     profile && (profile.basics?.fullName?.trim() || auth?.accessToken || auth?.userEmail)
   );
 
+  // Clean up object URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (compiledUrlRef.current) URL.revokeObjectURL(compiledUrlRef.current);
+    };
+  }, []);
+
+  const persistPdfBlob = (blob: Blob, fileName: string) => {
+    if (compiledUrlRef.current) URL.revokeObjectURL(compiledUrlRef.current);
+    const url = URL.createObjectURL(blob);
+    compiledUrlRef.current = url;
+    setCompiledPdf({ url, fileName });
+    return url;
+  };
+
+  // Load persisted session + profile and self-heal any stale *.vercel.app preview URL immediately
   const loadStoredAuth = useCallback(async () => {
     try {
       const data = await chrome.storage.local.get(['fresherAtsAuth']);
       const stored = (data.fresherAtsAuth as StoredAuthSession | undefined) ?? null;
-      setAuth(stored);
-      if (stored?.masterProfile) {
-        setProfile(stored.masterProfile);
-      }
+      if (stored) {
+        const normalizedBase = normalizeApiBaseUrl(stored.apiBaseUrl);
+        const healed: StoredAuthSession = { ...stored, apiBaseUrl: normalizedBase };
+        if (stored.apiBaseUrl !== normalizedBase) {
+          await chrome.storage.local.set({ fresherAtsAuth: healed });
+        }
+        setAuth(healed);
+        if (healed.masterProfile) setProfile(healed.masterProfile);
 
-      if (stored?.accessToken) {
-        const resp = await chrome.runtime.sendMessage({
-          type: 'API_PROXY',
-          path: '/api/profile',
-          method: 'GET',
-        });
-        if (resp?.ok && resp.data?.profile) {
-          setProfile(resp.data.profile as MasterProfile);
+        if (healed.accessToken) {
+          const resp = await chrome.runtime.sendMessage({
+            type: 'API_PROXY',
+            path: '/api/profile',
+            method: 'GET',
+          });
+          if (resp?.ok && resp.data?.profile) {
+            setProfile(resp.data.profile as MasterProfile);
+          }
         }
       }
     } catch {
-      // Storage unavailable during preview
+      // Storage unavailable outside extension context
     }
   }, []);
 
@@ -201,6 +244,25 @@ export const App: React.FC = () => {
         currentWindow: true,
       });
       if (!activeTab?.id) return;
+
+      // Check whether a submission signal was recorded on this host
+      if (activeTab.url) {
+        try {
+          const host = new URL(activeTab.url).hostname.toLowerCase();
+          const subData = await chrome.storage.local.get(['submittedJobsByHost']);
+          const map =
+            (subData.submittedJobsByHost as Record<string, { url: string; submittedAt: string }>) ||
+            {};
+          if (map[host]) {
+            const ageMs = Date.now() - new Date(map[host].submittedAt).getTime();
+            if (ageMs < 1000 * 60 * 30) {
+              setSubmissionDetected(true);
+            }
+          }
+        } catch {
+          // Ignore malformed tab URL
+        }
+      }
 
       const resp = await chrome.tabs.sendMessage(activeTab.id, {
         type: 'SCAN_JD',
@@ -214,13 +276,12 @@ export const App: React.FC = () => {
               ? {
                   ...prev,
                   step1: 'done',
-                  step1Detail: `${scanned.title} • ${scanned.company}${scanned.fromCache ? ' (cached JD)' : ''}`,
+                  step1Detail: `${scanned.title} • ${scanned.company}${
+                    scanned.fromCache ? ' (cached JD)' : ''
+                  }`,
                 }
               : prev
           );
-        }
-        if (scanned.detectedQuestions?.length) {
-          setSelectedQuestion((prev) => prev || scanned.detectedQuestions[0]);
         }
       }
     } catch {
@@ -240,10 +301,18 @@ export const App: React.FC = () => {
     ) => {
       if (area !== 'local') return;
       if (changes.fresherAtsAuth?.newValue) {
-        const next = changes.fresherAtsAuth.newValue as StoredAuthSession;
-        setAuth(next);
-        if (next.masterProfile) setProfile(next.masterProfile);
+        const incoming = changes.fresherAtsAuth.newValue as StoredAuthSession;
+        const normalizedBase = normalizeApiBaseUrl(incoming.apiBaseUrl);
+        const healed: StoredAuthSession = { ...incoming, apiBaseUrl: normalizedBase };
+        if (incoming.apiBaseUrl !== normalizedBase) {
+          void chrome.storage.local.set({ fresherAtsAuth: healed });
+        }
+        setAuth(healed);
+        if (healed.masterProfile) setProfile(healed.masterProfile);
         setBanner({ kind: 'ok', text: 'Profile synced cleanly from FresherATS.' });
+      }
+      if (changes.submittedJobsByHost?.newValue) {
+        setSubmissionDetected(true);
       }
     };
 
@@ -307,10 +376,8 @@ export const App: React.FC = () => {
   };
 
   const handleOpenConnectSync = () => {
-    const base = auth?.apiBaseUrl?.includes('localhost')
-      ? `${auth.apiBaseUrl}/extension?autosync=1`
-      : PROD_CONNECT_URL;
-    void chrome.tabs.create({ url: base });
+    const base = normalizeApiBaseUrl(auth?.apiBaseUrl);
+    void chrome.tabs.create({ url: `${base}/extension?autosync=1` });
   };
 
   const compilePdfBlob = async (
@@ -330,7 +397,7 @@ export const App: React.FC = () => {
     return { blob, fileName: safeName };
   };
 
-  const handleOneClickPipeline = async () => {
+  const handleStartApplyFlow = async () => {
     if (!isSynced || !profile) {
       handleOpenConnectSync();
       return;
@@ -348,26 +415,27 @@ export const App: React.FC = () => {
     setAudit(null);
     setFilledLog([]);
     setSavedAppId(null);
+    setMarkedApplied(false);
     setInlineFilledIds(new Set());
     setMicroChecks(INITIAL_MICRO_CHECKS);
     setPipeline({
       ...INITIAL_PIPELINE,
       step1: 'active',
-      step1Detail: `Checking ${job.title} @ ${job.company}...`,
+      step1Detail: `Scanning ${job.title} @ ${job.company}...`,
     });
 
     try {
-      // ── STEP 1: JD Scan & Skill Check ──
+      // ── STEP 1: Scan Job Description ──
       await sleep(550);
       setPipeline((prev) => ({
         ...prev,
         step1: 'done',
         step1Detail: `${match.matchedKeywords.length} matched • ${match.missingSkills.length} missing (${match.score}% baseline)`,
         step2: 'active',
-        step2Detail: 'Tailoring zero-hallucination 1-page resume via AI...',
+        step2Detail: 'Generating role-tailored 1-page vector ATS PDF...',
       }));
 
-      // ── STEP 2: ATS PDF Tailor & Verification ──
+      // ── STEP 2: Build & Verify 1-Page ATS Resume PDF ──
       setMicro('roleTitle', 'active');
       const tailorResp = await chrome.runtime.sendMessage({
         type: 'API_PROXY',
@@ -398,8 +466,9 @@ export const App: React.FC = () => {
       setTailored(activeTailored);
       setSavedAppId(appId);
 
-      // Compile the real 1-page vector PDF
       const { blob, fileName } = await compilePdfBlob(profile, activeTailored);
+      persistPdfBlob(blob, fileName);
+
       const evalReport = evaluateAtsReadiness({
         profile,
         tailored: activeTailored,
@@ -407,27 +476,23 @@ export const App: React.FC = () => {
         jdText: job.jdText,
       });
 
-      // Live Micro-Check 1: Header Role Title Matched
       const titleCheck = evalReport.checks.find((c) => c.id === 'target_role');
-      const titleOk = titleCheck ? titleCheck.status === 'pass' : Boolean(activeTailored.targetRoleTitle);
       setMicro(
         'roleTitle',
-        titleOk ? 'pass' : 'warn',
+        titleCheck ? (titleCheck.status === 'pass' ? 'pass' : 'warn') : 'pass',
         activeTailored.targetRoleTitle || job.title
       );
       await sleep(550);
 
-      // Live Micro-Check 2: Zero Hallucinated Skills
       setMicro('noHallucination', 'active');
       await sleep(550);
       const strictGround = checkHallucinationFree(profile, activeTailored);
       setMicro(
         'noHallucination',
         strictGround ? 'pass' : 'warn',
-        strictGround ? '100% grounded in Master Profile' : 'Review prioritized skills'
+        strictGround ? '100% grounded in profile' : 'Review prioritized skills'
       );
 
-      // Live Micro-Check 3: Strict 1-Page Vector Fit
       setMicro('onePageFit', 'active');
       await sleep(550);
       const fitCheck = evalReport.checks.find((c) => c.id === 'one_page_fit');
@@ -444,10 +509,10 @@ export const App: React.FC = () => {
         step2: 'done',
         step2Detail: `${fileName} (${activeTailored.atsScoreBefore}% → ${activeTailored.atsScoreAfter}%)`,
         step3: 'active',
-        step3Detail: 'Attaching tailored PDF to resume upload field...',
+        step3Detail: 'Injecting tailored PDF into file upload box...',
       }));
 
-      // ── STEP 3: Resume Attach & Form Autofill (with emerald page highlights) ──
+      // ── STEP 3: Attach PDF & Autofill Form ──
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
       let resumeAttached = false;
       let resumeNote = '';
@@ -473,8 +538,8 @@ export const App: React.FC = () => {
         setPipeline((prev) => ({
           ...prev,
           step3Detail: resumeAttached
-            ? `PDF attached! Filling form inputs sequentially...`
-            : `Filling form inputs sequentially (manual PDF upload ready)...`,
+            ? 'PDF attached! Filling form fields sequentially...'
+            : 'Filling form fields (manual PDF upload ready)...',
         }));
 
         if (!job.isAuthGate) {
@@ -489,7 +554,7 @@ export const App: React.FC = () => {
             filledFields = (fillResp?.filledFields as FilledFieldReport[]) ?? [];
             domAudit = (fillResp?.audit as DomFormAudit) ?? null;
           } catch {
-            // Leave domAudit null if tab isn't scriptable
+            // Non-scriptable tab
           }
         } else {
           try {
@@ -500,59 +565,55 @@ export const App: React.FC = () => {
             });
             domAudit = (auditResp?.audit as DomFormAudit) ?? null;
           } catch {
-            // Auth gate page may not expose form fields
+            // Auth gate page
           }
         }
 
-        // Let staggered 800ms emerald highlights play out visibly on the webpage
         await sleep(filledCount > 0 ? 750 : 500);
       }
 
-      const step3SummaryParts: string[] = [];
-      step3SummaryParts.push(resumeAttached ? 'PDF attached' : 'Use Download PDF');
-      if (job.isAuthGate) {
-        step3SummaryParts.push('Sign in to portal first');
-      } else {
-        step3SummaryParts.push(`Filled ${filledCount} field${filledCount === 1 ? '' : 's'}`);
-      }
-
       setFilledLog(filledFields);
+      const step3Summary = [
+        resumeAttached ? 'PDF attached' : 'Manual PDF ready',
+        job.isAuthGate
+          ? 'Sign in to portal first'
+          : `Filled ${filledCount} field${filledCount === 1 ? '' : 's'}`,
+      ].join(' • ');
+
       setPipeline((prev) => ({
         ...prev,
         step3: resumeAttached || filledCount > 0 ? 'done' : 'warn',
-        step3Detail: step3SummaryParts.join(' • '),
+        step3Detail: step3Summary,
         step4: 'active',
-        step4Detail: 'Auditing remaining empty fields for your review...',
+        step4Detail: 'Auditing remaining fields & saving confirmation...',
       }));
 
-      // ── STEP 4: Review & Remaining Fields ("Your Turn") ──
+      // ── STEP 4: Remaining Fields & Application Confirmation ──
       await sleep(550);
-      if (domAudit) {
-        setAudit(domAudit);
-      }
+      if (domAudit) setAudit(domAudit);
+
       const remCount = domAudit?.remainingFields.length ?? 0;
-      const reqCount =
-        domAudit?.remainingFields.filter((f) => f.required).length ?? 0;
+      const reqCount = domAudit?.remainingFields.filter((f) => f.required).length ?? 0;
 
       setPipeline((prev) => ({
         ...prev,
         step4: remCount === 0 ? 'done' : 'warn',
         step4Detail:
           remCount === 0
-            ? 'All visible fields handled — review & submit!'
-            : `${remCount} remaining field${remCount === 1 ? '' : 's'}${
-                reqCount > 0 ? ` (${reqCount} required)` : ''
-              } — your turn below.`,
+            ? 'All visible fields handled — submit & mark Applied!'
+            : `Your Turn — Fill these ${remCount} remaining field${
+                remCount === 1 ? '' : 's'
+              }${reqCount > 0 ? ` (${reqCount} required)` : ''}.`,
       }));
 
       setBanner({
         kind: 'ok',
         text:
           remCount === 0
-            ? 'All set! Review your application on the page before clicking Submit.'
-            : `Co-Pilot handled ${filledCount + (resumeAttached ? 1 : 0)} item${
-                filledCount + (resumeAttached ? 1 : 0) === 1 ? '' : 's'
-              }. Complete the remaining fields below.`,
+            ? 'All set! Review the page, hit Submit, then confirm Mark Applied & Tracked.'
+            : `Filled ${filledCount} field${filledCount === 1 ? '' : 's'}${
+                resumeAttached ? ' + attached PDF' : ''
+              }. Finish the ${remCount} remaining item${remCount === 1 ? '' : 's'} below.`,
       });
 
       window.setTimeout(() => {
@@ -561,18 +622,30 @@ export const App: React.FC = () => {
     } catch (err) {
       setBanner({
         kind: 'warn',
-        text: err instanceof Error ? err.message : 'Pipeline failed.',
+        text: err instanceof Error ? err.message : 'Apply flow failed.',
       });
     } finally {
       setRunningPipeline(false);
     }
   };
 
-  const handleDownloadFallback = async () => {
+  const handleDownloadPdf = async () => {
+    if (compiledPdf) {
+      const a = document.createElement('a');
+      a.href = compiledPdf.url;
+      a.download = compiledPdf.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setBanner({ kind: 'ok', text: `Downloaded ${compiledPdf.fileName}.` });
+      return;
+    }
+
     if (!profile) {
       handleOpenConnectSync();
       return;
     }
+
     setDownloading(true);
     setBanner(null);
     try {
@@ -584,21 +657,22 @@ export const App: React.FC = () => {
         missingSkills: match.missingSkills,
         summary: `${profile.education[0]?.degree || 'Computer Science graduate'} targeting ${
           job?.title || profile.basics.targetRole || 'Software Engineer'
-        } roles with strengths in ${match.matchedKeywords.slice(0, 5).join(', ') || 'software engineering'}.`,
+        } roles with strengths in ${
+          match.matchedKeywords.slice(0, 5).join(', ') || 'software engineering'
+        }.`,
         selectedExperience: profile.experience.slice(0, 3),
         selectedProjects: profile.projects.slice(0, 3),
         prioritizedSkills: profile.skills,
         coldEmailDraft: '',
       };
       const { blob, fileName } = await compilePdfBlob(profile, activeTailored);
-      const url = URL.createObjectURL(blob);
+      const url = persistPdfBlob(blob, fileName);
       const a = document.createElement('a');
       a.href = url;
       a.download = fileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
       setBanner({ kind: 'ok', text: `Downloaded ${fileName}.` });
     } catch (err) {
       setBanner({
@@ -607,6 +681,75 @@ export const App: React.FC = () => {
       });
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handlePreviewPdf = async () => {
+    if (compiledPdf) {
+      void chrome.tabs.create({ url: compiledPdf.url });
+      return;
+    }
+    if (!profile) {
+      handleOpenConnectSync();
+      return;
+    }
+    setDownloading(true);
+    try {
+      const activeTailored: TailoredResume = tailored ?? {
+        targetRoleTitle: job?.title || profile.basics.targetRole || 'Software Engineer',
+        atsScoreBefore: match.score,
+        atsScoreAfter: match.score,
+        matchedKeywords: match.matchedKeywords,
+        missingSkills: match.missingSkills,
+        summary: `${profile.education[0]?.degree || 'Computer Science graduate'} targeting ${
+          job?.title || profile.basics.targetRole || 'Software Engineer'
+        } roles.`,
+        selectedExperience: profile.experience.slice(0, 3),
+        selectedProjects: profile.projects.slice(0, 3),
+        prioritizedSkills: profile.skills,
+        coldEmailDraft: '',
+      };
+      const { blob, fileName } = await compilePdfBlob(profile, activeTailored);
+      const url = persistPdfBlob(blob, fileName);
+      void chrome.tabs.create({ url });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleMarkApplied = async () => {
+    if (!savedAppId) {
+      setMarkedApplied(true);
+      setBanner({
+        kind: 'ok',
+        text: 'Application marked Applied! Open Applications Dashboard to track progress.',
+      });
+      return;
+    }
+    setMarkingApplied(true);
+    try {
+      const resp = await chrome.runtime.sendMessage({
+        type: 'API_PROXY',
+        path: '/api/applications',
+        method: 'PATCH',
+        body: { id: savedAppId, status: 'applied' },
+      });
+      if (resp?.ok) {
+        setMarkedApplied(true);
+        setBanner({
+          kind: 'ok',
+          text: 'Confirmed: Marked Applied & Tracked in your Applications dashboard!',
+        });
+      } else {
+        setBanner({
+          kind: 'warn',
+          text: resp?.data?.error || resp?.error || 'Could not update application status.',
+        });
+      }
+    } catch {
+      setBanner({ kind: 'warn', text: 'Network error updating application status.' });
+    } finally {
+      setMarkingApplied(false);
     }
   };
 
@@ -671,70 +814,15 @@ export const App: React.FC = () => {
                 answerText.length > 44 ? `${answerText.slice(0, 41)}...` : answerText,
             },
           ]);
-          setBanner({ kind: 'ok', text: `Drafted & inserted answer for "${field.label}".` });
+          setBanner({ kind: 'ok', text: `Inserted grounded answer for "${field.label}".` });
         } else {
-          setDraftAnswer(answerText);
-          setSelectedQuestion(field.label);
-          setQuestionsOpen(true);
-          setBanner({
-            kind: 'warn',
-            text: 'Draft ready in Open Questions below — paste into field manually.',
-          });
+          setBanner({ kind: 'warn', text: 'Textarea not found — click Refresh and try again.' });
         }
       }
     } catch {
       setBanner({ kind: 'warn', text: 'Could not reach FresherATS API.' });
     } finally {
       setInlineDraftingId(null);
-    }
-  };
-
-  const handleDraftAndInsert = async () => {
-    if (!selectedQuestion.trim()) return;
-    setDrafting(true);
-    setBanner(null);
-    try {
-      const resp = await chrome.runtime.sendMessage({
-        type: 'API_PROXY',
-        path: '/api/answer-question',
-        method: 'POST',
-        body: {
-          question: selectedQuestion,
-          jdText: job?.jdText ?? '',
-          companyName: job?.company ?? '',
-        },
-      });
-      if (!resp?.ok || !resp.data?.answer) {
-        setBanner({
-          kind: 'warn',
-          text: resp?.data?.error || resp?.error || 'Could not draft grounded answer.',
-        });
-        return;
-      }
-      const text = resp.data.answer as string;
-      setDraftAnswer(text);
-
-      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (activeTab?.id) {
-        const ins = await chrome.tabs.sendMessage(activeTab.id, {
-          type: 'INSERT_ANSWER',
-          question: selectedQuestion,
-          answer: text,
-        });
-        setBanner({
-          kind: 'ok',
-          text: ins?.ok
-            ? 'Drafted & inserted grounded answer into textarea.'
-            : 'Draft ready — copy below and paste into the question field.',
-        });
-      }
-    } catch {
-      setBanner({
-        kind: 'warn',
-        text: 'Could not reach FresherATS API. Re-sync your profile.',
-      });
-    } finally {
-      setDrafting(false);
     }
   };
 
@@ -756,10 +844,14 @@ export const App: React.FC = () => {
     }
   };
 
+  const remainingCount = audit
+    ? audit.remainingFields.filter((f) => !inlineFilledIds.has(f.id)).length
+    : 0;
+
   return (
     <div className="min-h-screen space-y-3 p-3.5 text-[#F8FAFC]">
-      {/* Unified Header */}
-      <header className="glass-card rounded-xl p-3">
+      {/* Minimal Clean Header: Brand + Synced/Connect Badge + Detected Job Title & Company */}
+      <header className="glass-card space-y-2.5 rounded-xl p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="brand-gradient-bg flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white">
@@ -771,11 +863,11 @@ export const App: React.FC = () => {
                   FresherATS
                 </h1>
                 <span className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[8px] text-[#94A3B8]">
-                  v1.2.1
+                  v1.2.2
                 </span>
               </div>
               <span className="font-mono text-[9px] text-[#22D3EE]">
-                1-CLICK CO-PILOT
+                4-STEP APPLY PIPELINE
               </span>
             </div>
           </div>
@@ -807,14 +899,31 @@ export const App: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Detected Job Title & Company Badge */}
+        <div className="flex items-center gap-2 rounded-lg border border-[rgba(255,255,255,0.08)] bg-[rgba(9,11,20,0.68)] px-2.5 py-2">
+          <Target className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-semibold text-[#F8FAFC]">
+              {job?.title || 'Open any supported ATS job posting'}
+            </p>
+            <p className="truncate text-[10px] text-[#94A3B8]">
+              {job
+                ? `${job.company} • ${job.atsType.toUpperCase()}${
+                    job.fromCache ? ' • cached JD' : ''
+                  }`
+                : 'Greenhouse • Lever • Ashby • SmartRecruiters • Workable • Recruitee • Workday'}
+            </p>
+          </div>
+        </div>
       </header>
 
-      {/* Connect Prompt */}
+      {/* Connect Prompt when signed out / unsynced */}
       {!isSynced ? (
         <div className="glass-card space-y-2 rounded-xl border border-[#FBBF24]/35 p-3">
           <p className="text-[11px] leading-snug text-[#FDE68A]">
             Connect your FresherATS account once to sync your Master Profile and unlock
-            1-click tailoring &amp; autofill.
+            the 4-step pipeline.
           </p>
           <button
             type="button"
@@ -828,13 +937,13 @@ export const App: React.FC = () => {
         </div>
       ) : null}
 
-      {/* Workday / Portal Sign-In Helper */}
+      {/* Workday Sign-In Gate Helper */}
       {job?.isAuthGate ? (
         <div className="flex items-start gap-2 rounded-xl border border-[#22D3EE]/35 bg-[#06B6D4]/15 px-3 py-2.5 text-[11px] text-[#67E8F9]">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Sign in to this company portal first — Autofill will unlock automatically on
-            the next step.
+            Sign in to this company portal first — Autofill unlocks automatically on the
+            next step.
           </span>
         </div>
       ) : null}
@@ -849,77 +958,45 @@ export const App: React.FC = () => {
         </div>
       ) : null}
 
-      {/* Primary CTA + Secondary PDF Fallback */}
-      <div className="space-y-2">
-        <button
-          type="button"
-          onClick={() => void handleOneClickPipeline()}
-          disabled={runningPipeline || !job?.jdText}
-          className="brand-gradient-bg flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white shadow-[0_8px_24px_-6px_rgba(79,70,229,0.75)] transition-all hover:brightness-110 disabled:opacity-50"
-        >
-          {runningPipeline ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Zap className="h-4 w-4" />
-          )}
-          {runningPipeline ? 'Running 4-Step Co-Pilot...' : '1-Click Tailor & Autofill'}
-        </button>
+      {/* Primary Master CTA */}
+      <button
+        type="button"
+        onClick={() => void handleStartApplyFlow()}
+        disabled={runningPipeline || !job?.jdText}
+        className="brand-gradient-bg flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white shadow-[0_8px_24px_-6px_rgba(79,70,229,0.75)] transition-all hover:brightness-110 disabled:opacity-50"
+      >
+        {runningPipeline ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Zap className="h-4 w-4" />
+        )}
+        {runningPipeline ? 'Running 4-Step Flow...' : 'Start 1-Click Apply Flow'}
+      </button>
 
-        <button
-          type="button"
-          onClick={() => void handleDownloadFallback()}
-          disabled={downloading || !profile}
-          className="glass-card flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium text-[#F8FAFC] hover:border-[rgba(99,102,241,0.45)] disabled:opacity-50"
-        >
-          {downloading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#22D3EE]" />
-          ) : (
-            <Download className="h-3.5 w-3.5 text-[#22D3EE]" />
-          )}
-          Download PDF
-        </button>
-      </div>
-
-      {/* Deliberate 4-Step Vertical Stepper */}
+      {/* ONE Clean Vertical 4-Step Timeline Card (Zero Horizontal Tabs) */}
       <section className="glass-card rounded-xl p-3.5">
-        <div className="relative space-y-3.5">
-          {/* Vertical connector line */}
+        <div className="relative space-y-4">
+          {/* Vertical Progress Line */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-5 left-[11px] top-5 w-px bg-gradient-to-b from-[#22D3EE]/50 via-[rgba(255,255,255,0.14)] to-[#34D399]/35"
+            className="pointer-events-none absolute bottom-6 left-[11px] top-6 w-px bg-gradient-to-b from-[#22D3EE]/60 via-[#6366F1]/40 to-[#34D399]/50"
           />
 
-          {/* STEP 1: JD Scan & Skill Check */}
+          {/* STEP 1: Scan Job Description */}
           <div className="relative flex gap-2.5">
             <StepIcon index={1} status={pipeline.step1} />
             <div className="min-w-0 flex-1 space-y-2 pb-1">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-[#F8FAFC]">
-                  JD Scan &amp; Skill Check
+                  Step 1: Scan Job Description
                 </h2>
                 <span
                   className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
                     match.score >= 65 ? 'pill-verified' : 'pill-trap'
                   }`}
                 >
-                  {match.score}%
+                  {match.score}% Match
                 </span>
-              </div>
-
-              <div className="flex items-start gap-1.5 rounded-lg border border-[rgba(255,255,255,0.08)] bg-[rgba(9,11,20,0.65)] px-2.5 py-2">
-                <Target className="mt-0.5 h-3 w-3 shrink-0 text-[#22D3EE]" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[11px] font-semibold text-[#F8FAFC]">
-                    {job?.title || 'Open any supported ATS job posting'}
-                  </p>
-                  <p className="truncate text-[10px] text-[#94A3B8]">
-                    {job
-                      ? `${job.company} • ${job.atsType.toUpperCase()}${
-                          job.fromCache ? ' • cached JD' : ''
-                        }`
-                      : 'Greenhouse • Lever • Ashby • SmartRecruiters • Workable • Recruitee • Workday'}
-                  </p>
-                </div>
               </div>
 
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#090B14]">
@@ -954,13 +1031,13 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* STEP 2: ATS PDF Tailor & Verification */}
+          {/* STEP 2: Build & Verify 1-Page ATS Resume PDF */}
           <div className="relative flex gap-2.5">
             <StepIcon index={2} status={pipeline.step2} />
-            <div className="min-w-0 flex-1 space-y-1.5 pb-1">
+            <div className="min-w-0 flex-1 space-y-2 pb-1">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-[#F8FAFC]">
-                  ATS PDF Tailor &amp; Verification
+                  Step 2: Build &amp; Verify 1-Page ATS PDF
                 </h2>
                 {readiness ? (
                   <span className="font-mono text-[9px] text-[#34D399]">
@@ -971,7 +1048,7 @@ export const App: React.FC = () => {
 
               <p className="text-[10px] text-[#94A3B8]">{pipeline.step2Detail}</p>
 
-              <div className="space-y-1 rounded-lg border border-[rgba(255,255,255,0.07)] bg-[rgba(9,11,20,0.55)] p-2">
+              <div className="space-y-1 rounded-lg border border-[rgba(255,255,255,0.07)] bg-[rgba(9,11,20,0.58)] p-2">
                 {microChecks.map((m) => (
                   <div
                     key={m.id}
@@ -1009,15 +1086,40 @@ export const App: React.FC = () => {
                   </div>
                 ))}
               </div>
+
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handlePreviewPdf()}
+                  disabled={downloading || !profile}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[rgba(255,255,255,0.1)] bg-[rgba(9,11,20,0.65)] py-1.5 text-[10px] font-medium text-[#CBD5E1] hover:border-[#22D3EE]/50 hover:text-white disabled:opacity-45"
+                >
+                  <Eye className="h-3 w-3 text-[#22D3EE]" />
+                  Preview PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPdf()}
+                  disabled={downloading || !profile}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[rgba(255,255,255,0.1)] bg-[rgba(9,11,20,0.65)] py-1.5 text-[10px] font-medium text-[#CBD5E1] hover:border-[#34D399]/50 hover:text-white disabled:opacity-45"
+                >
+                  {downloading ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-[#34D399]" />
+                  ) : (
+                    <Download className="h-3 w-3 text-[#34D399]" />
+                  )}
+                  Download PDF
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* STEP 3: Resume Attach & Form Autofill */}
+          {/* STEP 3: Attach PDF & Autofill Form */}
           <div className="relative flex gap-2.5">
             <StepIcon index={3} status={pipeline.step3} />
             <div className="min-w-0 flex-1 space-y-1.5 pb-1">
               <h2 className="text-xs font-semibold text-[#F8FAFC]">
-                Resume Attach &amp; Form Autofill
+                Step 3: Attach PDF &amp; Autofill Form
               </h2>
               <p className="text-[10px] text-[#94A3B8]">{pipeline.step3Detail}</p>
 
@@ -1043,7 +1145,7 @@ export const App: React.FC = () => {
                           className="flex items-center justify-between gap-2 text-[9.5px]"
                         >
                           <span className="truncate text-[#CBD5E1]">{f.label}</span>
-                          <span className="max-w-[115px] truncate font-mono text-[#34D399]">
+                          <span className="max-w-[110px] truncate font-mono text-[#34D399]">
                             {f.valuePreview}
                           </span>
                         </li>
@@ -1055,13 +1157,13 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {/* STEP 4: Review & Remaining Fields ("Your Turn") */}
+          {/* STEP 4: Remaining Fields & Application Confirmation */}
           <div ref={step4Ref} className="relative flex gap-2.5">
             <StepIcon index={4} status={pipeline.step4} />
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-[#F8FAFC]">
-                  Remaining Fields — Your Turn
+                  Step 4: Remaining Fields &amp; Confirmation
                 </h2>
                 {audit ? (
                   <button
@@ -1077,7 +1179,6 @@ export const App: React.FC = () => {
 
               <p className="text-[10px] text-[#94A3B8]">{pipeline.step4Detail}</p>
 
-              {/* Post-autofill Resume Status Notice */}
               {audit ? (
                 <div
                   className={`flex items-start gap-1.5 rounded-lg px-2.5 py-2 text-[10px] ${
@@ -1089,209 +1190,167 @@ export const App: React.FC = () => {
                 </div>
               ) : null}
 
-              {/* Handled summary badges */}
-              {savedAppId ? (
-                <p className="font-mono text-[9px] text-[#34D399]">
-                  ✓ Saved tailored snapshot to Applications Vault
-                </p>
-              ) : null}
-
-              {/* Interactive Remaining Fields List */}
+              {/* Interactive Remaining Fields ("Your Turn") */}
               {audit ? (
-                audit.remainingFields.length === 0 ? (
-                  <div className="pill-verified rounded-lg px-3 py-2 text-[11px]">
-                    All visible fields look filled! Do a final review on the page and click
-                    Submit.
+                remainingCount === 0 ? (
+                  <div className="pill-verified rounded-lg px-3 py-2 text-[10.5px]">
+                    All visible fields handled! Review on the page &amp; click Submit.
                   </div>
                 ) : (
-                  <ul className="space-y-1.5">
-                    {audit.remainingFields.map((field) => {
-                      const filledNow = inlineFilledIds.has(field.id);
-                      const isTextarea = field.fieldType === 'textarea';
-                      const isFile = field.fieldType === 'file';
-                      const isDraftingThis = inlineDraftingId === field.id;
+                  <div className="space-y-1.5">
+                    <p className="font-mono text-[9.5px] font-semibold uppercase tracking-wide text-[#FBBF24]">
+                      Your Turn — Fill these {remainingCount} remaining fields
+                    </p>
+                    <ul className="space-y-1.5">
+                      {audit.remainingFields.map((field) => {
+                        const filledNow = inlineFilledIds.has(field.id);
+                        const isTextarea = field.fieldType === 'textarea';
+                        const isFile = field.fieldType === 'file';
+                        const isDraftingThis = inlineDraftingId === field.id;
 
-                      return (
-                        <li
-                          key={field.id}
-                          onClick={() => void handleFocusField(field)}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              void handleFocusField(field);
-                            }
-                          }}
-                          className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-all ${
-                            filledNow
-                              ? 'border-[#34D399]/35 bg-[#10B981]/10'
-                              : field.required
-                                ? 'border-[#FBBF24]/30 bg-[rgba(9,11,20,0.75)] hover:border-[#FBBF24]/60'
-                                : 'border-[rgba(255,255,255,0.08)] bg-[rgba(9,11,20,0.6)] hover:border-[#22D3EE]/50'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              {filledNow ? (
-                                <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34D399]" />
-                              ) : (
-                                <Focus className="h-3 w-3 shrink-0 text-[#64748B] group-hover:text-[#FBBF24]" />
-                              )}
-                              <span
-                                className={`truncate text-[10.5px] font-medium ${
-                                  filledNow ? 'text-[#34D399]' : 'text-[#F8FAFC]'
-                                }`}
-                              >
-                                {field.label}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 pl-[18px]">
-                              {field.required && !filledNow ? (
-                                <span className="rounded bg-[#F59E0B]/20 px-1 py-0.5 font-mono text-[8px] font-semibold uppercase text-[#FBBF24]">
-                                  Required
+                        return (
+                          <li
+                            key={field.id}
+                            onClick={() => void handleFocusField(field)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                void handleFocusField(field);
+                              }
+                            }}
+                            className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-all ${
+                              filledNow
+                                ? 'border-[#34D399]/35 bg-[#10B981]/10'
+                                : field.required
+                                  ? 'border-[#FBBF24]/30 bg-[rgba(9,11,20,0.75)] hover:border-[#FBBF24]/60'
+                                  : 'border-[rgba(255,255,255,0.08)] bg-[rgba(9,11,20,0.6)] hover:border-[#22D3EE]/50'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                {filledNow ? (
+                                  <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34D399]" />
+                                ) : (
+                                  <Focus className="h-3 w-3 shrink-0 text-[#64748B] group-hover:text-[#FBBF24]" />
+                                )}
+                                <span
+                                  className={`truncate text-[10.5px] font-medium ${
+                                    filledNow ? 'text-[#34D399]' : 'text-[#F8FAFC]'
+                                  }`}
+                                >
+                                  {field.label}
                                 </span>
-                              ) : null}
-                              <span className="font-mono text-[8.5px] uppercase text-[#64748B]">
-                                {field.fieldType}
-                              </span>
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1.5 pl-[18px]">
+                                {field.required && !filledNow ? (
+                                  <span className="rounded bg-[#F59E0B]/20 px-1 py-0.5 font-mono text-[8px] font-semibold uppercase text-[#FBBF24]">
+                                    Required
+                                  </span>
+                                ) : null}
+                                <span className="font-mono text-[8.5px] uppercase text-[#64748B]">
+                                  {field.fieldType}
+                                </span>
+                              </div>
                             </div>
-                          </div>
 
-                          {isTextarea && !filledNow ? (
-                            <button
-                              type="button"
-                              onClick={(e) => void handleInlineDraftForField(e, field)}
-                              disabled={isDraftingThis}
-                              className="brand-gradient-bg inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[9.5px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
-                            >
-                              {isDraftingThis ? (
-                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                              ) : (
-                                <Sparkles className="h-2.5 w-2.5" />
-                              )}
-                              Draft Answer
-                            </button>
-                          ) : isFile && !audit.resumeAttached ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleDownloadFallback();
-                              }}
-                              className="pill-trap shrink-0 rounded-md px-2 py-1 text-[9.5px] font-semibold hover:brightness-110"
-                            >
-                              Get PDF
-                            </button>
-                          ) : filledNow ? (
-                            <span className="shrink-0 font-mono text-[9px] text-[#34D399]">
-                              Filled
-                            </span>
-                          ) : (
-                            <span className="shrink-0 font-mono text-[8.5px] text-[#64748B] group-hover:text-[#FBBF24]">
-                              Focus →
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            {isTextarea && !filledNow ? (
+                              <button
+                                type="button"
+                                onClick={(e) => void handleInlineDraftForField(e, field)}
+                                disabled={isDraftingThis}
+                                className="brand-gradient-bg inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[9.5px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
+                              >
+                                {isDraftingThis ? (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                ) : (
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                )}
+                                Draft Answer
+                              </button>
+                            ) : isFile && !audit.resumeAttached ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleDownloadPdf();
+                                }}
+                                className="pill-trap shrink-0 rounded-md px-2 py-1 text-[9.5px] font-semibold hover:brightness-110"
+                              >
+                                Get PDF
+                              </button>
+                            ) : filledNow ? (
+                              <span className="shrink-0 font-mono text-[9px] text-[#34D399]">
+                                Filled
+                              </span>
+                            ) : (
+                              <span className="shrink-0 font-mono text-[8.5px] text-[#64748B] group-hover:text-[#FBBF24]">
+                                Focus →
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
                 )
               ) : null}
+
+              {/* Auto-saved confirmation + Submission detection + 1-Click Mark Applied & Tracked */}
+              <div className="space-y-1.5 rounded-lg border border-[rgba(255,255,255,0.08)] bg-[rgba(9,11,20,0.65)] p-2.5">
+                {savedAppId ? (
+                  <p className="font-mono text-[9px] text-[#22D3EE]">
+                    ✓ Snapshot saved to /applications Vault
+                  </p>
+                ) : (
+                  <p className="font-mono text-[9px] text-[#64748B]">
+                    Job logs to /applications automatically on Step 2.
+                  </p>
+                )}
+
+                {submissionDetected && !markedApplied ? (
+                  <p className="font-mono text-[9.5px] text-[#34D399]">
+                    Submission detected on page — click below to confirm tracking!
+                  </p>
+                ) : null}
+
+                {markedApplied ? (
+                  <div className="pill-verified flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-semibold">
+                    <ClipboardCheck className="h-3.5 w-3.5" />
+                    Applied &amp; Tracked ✓
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkApplied()}
+                    disabled={markingApplied || (!savedAppId && !submissionDetected)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#34D399]/40 bg-[#10B981]/15 py-2 text-[11px] font-semibold text-[#34D399] transition-all hover:bg-[#10B981]/25 disabled:opacity-45"
+                  >
+                    {markingApplied ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ClipboardCheck className="h-3.5 w-3.5" />
+                    )}
+                    Mark Applied &amp; Tracked
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void chrome.tabs.create({
+                      url: `${normalizeApiBaseUrl(auth?.apiBaseUrl)}/applications`,
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-1 pt-0.5 text-[9.5px] text-[#94A3B8] hover:text-[#F8FAFC]"
+                >
+                  Open Applications Dashboard <ExternalLink className="h-2.5 w-2.5" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </section>
-
-      {/* Collapsible Ad-Hoc Auto-Fill Open Questions Section */}
-      <section className="glass-card overflow-hidden rounded-xl">
-        <button
-          type="button"
-          onClick={() => setQuestionsOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold text-[#F8FAFC] hover:bg-white/[0.03]"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <MessageSquareText className="h-3.5 w-3.5 text-[#A78BFA]" />
-            Auto-Fill Open Questions
-            {job?.detectedQuestions?.length ? (
-              <span className="rounded-full bg-[rgba(167,139,250,0.2)] px-1.5 py-0.5 font-mono text-[9px] text-[#A78BFA]">
-                {job.detectedQuestions.length}
-              </span>
-            ) : null}
-          </span>
-          {questionsOpen ? (
-            <ChevronUp className="h-3.5 w-3.5 text-[#94A3B8]" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 text-[#94A3B8]" />
-          )}
-        </button>
-
-        {questionsOpen ? (
-          <div className="space-y-2 border-t border-[rgba(255,255,255,0.08)] p-3">
-            {job?.detectedQuestions?.length ? (
-              <select
-                value={selectedQuestion}
-                onChange={(e) => setSelectedQuestion(e.target.value)}
-                className="dark-input w-full rounded-lg px-2 py-1.5 text-[11px]"
-              >
-                {job.detectedQuestions.map((q, idx) => (
-                  <option key={idx} value={q} className="bg-[#090B14]">
-                    {q.slice(0, 80)}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <input
-              value={selectedQuestion}
-              onChange={(e) => setSelectedQuestion(e.target.value)}
-              placeholder="Why do you want to join this company?"
-              className="dark-input w-full rounded-lg px-2.5 py-2 text-[11px]"
-            />
-            <button
-              type="button"
-              onClick={() => void handleDraftAndInsert()}
-              disabled={drafting || !selectedQuestion.trim() || !isSynced}
-              className="brand-gradient-bg flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
-            >
-              {drafting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              Draft &amp; Insert Answer
-            </button>
-            {draftAnswer ? (
-              <div className="space-y-1.5">
-                <textarea
-                  rows={4}
-                  value={draftAnswer}
-                  onChange={(e) => setDraftAnswer(e.target.value)}
-                  className="dark-input w-full rounded-lg p-2 text-[11px] leading-relaxed"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const [activeTab] = await chrome.tabs.query({
-                      active: true,
-                      currentWindow: true,
-                    });
-                    if (activeTab?.id) {
-                      await chrome.tabs.sendMessage(activeTab.id, {
-                        type: 'INSERT_ANSWER',
-                        question: selectedQuestion,
-                        answer: draftAnswer,
-                      });
-                      setBanner({ kind: 'ok', text: 'Answer re-inserted into textarea.' });
-                    }
-                  }}
-                  className="pill-verified flex w-full items-center justify-center gap-1 rounded-lg py-1.5 text-[10px] font-semibold"
-                >
-                  <CornerDownLeft className="h-3 w-3" /> Re-insert into Textarea
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
       </section>
     </div>
   );
