@@ -1,0 +1,24 @@
+{
+  "name": "fresher-ats-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FresherATS — Direct-ATS Job Platform & AI Resume Co-Pilot",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@fresher-ats/web",
+    "dev:ext": "npm run dev --workspace=@fresher-ats/extension",
+    "zip:ext": "node scripts/zip-extension.mjs",
+    "build": "npm run build --workspace=@fresher-ats/shared && npm run build --workspace=@fresher-ats/extension && npm run zip:ext && npm run build --workspace=@fresher-ats/web",
+    "build:shared": "npm run build --workspace=@fresher-ats/shared",
+    "build:web": "npm run build --workspace=@fresher-ats/web",
+    "build:ext": "npm run build --workspace=@fresher-ats/extension && npm run zip:ext",
+    "typecheck": "npm run typecheck --workspace=@fresher-ats/shared && npm run typecheck --workspace=@fresher-ats/web && npm run typecheck --workspace=@fresher-ats/extension",
+    "audit:e2e": "node scripts/full-e2e-audit.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

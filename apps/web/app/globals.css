@@ -1,0 +1,133 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: #090B14;
+  color: #F8FAFC;
+  min-height: 100vh;
+}
+
+body {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 24px 24px;
+  overflow-x: hidden;
+}
+
+.aurora-hero {
+  position: relative;
+}
+
+.aurora-hero::before {
+  content: '';
+  position: fixed;
+  top: -140px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 1100px;
+  height: 520px;
+  background:
+    radial-gradient(ellipse 55% 60% at 32% 35%, rgba(99, 102, 241, 0.20) 0%, transparent 70%),
+    radial-gradient(ellipse 50% 55% at 70% 30%, rgba(6, 182, 212, 0.20) 0%, transparent 70%);
+  filter: blur(40px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.glass-surface {
+  background-color: rgba(17, 21, 36, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.glass-card {
+  background-color: rgba(17, 21, 36, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+}
+
+.glass-card:hover {
+  border-color: rgba(99, 102, 241, 0.45);
+  box-shadow: 0 12px 36px -12px rgba(79, 70, 229, 0.28);
+}
+
+.brand-gradient-bg {
+  background-image: linear-gradient(135deg, #7C3AED 0%, #4F46E5 50%, #06B6D4 100%);
+}
+
+.brand-gradient-text {
+  background-image: linear-gradient(135deg, #7C3AED 0%, #4F46E5 50%, #06B6D4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ats-badge-greenhouse {
+  color: #A78BFA;
+  background-color: rgba(167, 139, 250, 0.15);
+  border: 1px solid rgba(167, 139, 250, 0.30);
+}
+
+.ats-badge-cyan {
+  color: #22D3EE;
+  background-color: rgba(34, 211, 238, 0.15);
+  border: 1px solid rgba(34, 211, 238, 0.30);
+}
+
+.pill-verified {
+  color: #34D399;
+  background-color: rgba(6, 78, 59, 0.40);
+  border: 1px solid rgba(52, 211, 153, 0.30);
+}
+
+.pill-trap {
+  color: #FBBF24;
+  background-color: rgba(120, 53, 15, 0.40);
+  border: 1px solid rgba(251, 191, 36, 0.30);
+}
+
+.dark-input {
+  background-color: rgba(9, 11, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #F8FAFC;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.dark-input::placeholder {
+  color: #64748B;
+}
+
+.dark-input:focus {
+  outline: none;
+  border-color: rgba(99, 102, 241, 0.45);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.18);
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(9, 11, 20, 0.6);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(99, 102, 241, 0.55);
+}

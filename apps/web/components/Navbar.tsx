@@ -1,0 +1,125 @@
+'use client';
+
+import React from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Puzzle, Sparkles, LogOut } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { useAuth } from '@/components/AuthProvider';
+
+const NAV_LINKS = [
+  { href: '/', label: 'Jobs' },
+  { href: '/tailor/custom', label: 'Resume Studio' },
+  { href: '/applications', label: 'Applications' },
+  { href: '/pricing', label: 'Pricing' },
+  { href: '/extension', label: 'Extension' },
+];
+
+export function Navbar() {
+  const pathname = usePathname();
+  const { user, creditsRemaining, plan, isPaid, signInWithGoogle, signOut, isConfigured } =
+    useAuth();
+
+  const planPillText = isPaid
+    ? plan === 'placement_complete'
+      ? 'COMPLETE ∞'
+      : plan === 'placement_season'
+        ? 'SEASON ∞'
+        : 'APPLY PASS ∞'
+    : `${creditsRemaining} free left`;
+
+  return (
+    <header className="glass-surface sticky top-0 z-50 h-16 border-x-0 border-t-0">
+      <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+        {/* Left: Logo + FresherATS + BETA pill */}
+        <Link href="/" className="flex shrink-0 items-center gap-2.5">
+          <span className="brand-gradient-bg flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-[#F8FAFC] shadow-aurora-glow">
+            FA
+          </span>
+          <span className="font-heading text-lg font-bold tracking-tight text-[#F8FAFC]">
+            FresherATS
+          </span>
+          <Badge variant="beta" className="px-2 py-0 text-[10px]">
+            BETA
+          </Badge>
+        </Link>
+
+        {/* Center Navigation */}
+        <nav className="hidden items-center gap-1 md:flex" aria-label="Primary">
+          {NAV_LINKS.map((item) => {
+            const active =
+              item.href === '/'
+                ? pathname === '/'
+                : pathname.startsWith(item.href.replace('/custom', ''));
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  'rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                  active
+                    ? 'bg-[rgba(99,102,241,0.16)] text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.35)]'
+                    : 'text-[#94A3B8] hover:bg-[rgba(255,255,255,0.05)] hover:text-[#F8FAFC]'
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Right: Install Extension + Sign in with Google / Credit pill + avatar */}
+        <div className="flex items-center gap-2.5">
+          <Button asChild variant="outline" size="sm" className="hidden sm:inline-flex">
+            <Link href="/extension">
+              <Puzzle className="h-3.5 w-3.5 text-[#22D3EE]" />
+              Install Extension
+            </Link>
+          </Button>
+
+          {user && (isConfigured || user.mode === 'local') ? (
+            <div className="flex items-center gap-2">
+              <Link
+                href="/pricing"
+                className="flex items-center gap-1.5 rounded-full border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.75)] px-3 py-1.5 font-mono text-[11px] text-[#F8FAFC] hover:border-[rgba(99,102,241,0.45)]"
+                title="Lifetime free resume credits or active pass"
+              >
+                <Sparkles className="h-3 w-3 text-[#22D3EE]" />
+                {planPillText}
+              </Link>
+              <Link
+                href="/profile"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[rgba(99,102,241,0.45)] brand-gradient-bg text-xs font-semibold text-[#F8FAFC] hover:brightness-110"
+                title={`${user.fullName} — Edit Master Profile`}
+              >
+                {user.fullName
+                  .split(/\s+/)
+                  .map((p) => p[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </Link>
+              {isConfigured ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={signOut}
+                  aria-label="Sign out"
+                  className="h-8 w-8"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <Button variant="gradient" size="sm" onClick={signInWithGoogle}>
+              Sign in with Google
+            </Button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

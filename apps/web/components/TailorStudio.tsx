@@ -1,0 +1,493 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import dynamic from 'next/dynamic';
+import {
+  ArrowLeft,
+  Copy,
+  Check,
+  Download,
+  Sparkles,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  ExternalLink,
+} from 'lucide-react';
+import {
+  EMPTY_MASTER_PROFILE,
+  scoreResumeAgainstJd,
+  scoreTailoredAgainstJd,
+  type Job,
+  type MasterProfile,
+  type TailoredResume,
+} from '@fresher-ats/shared';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import { useAuth } from '@/components/AuthProvider';
+
+const PdfPreview = dynamic(
+  () => import('@/components/PdfPreview').then((m) => m.PdfPreview),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[760px] items-center justify-center rounded-xl bg-white text-slate-600">
+        <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+      </div>
+    ),
+  }
+);
+
+interface TailorStudioProps {
+  job?: Job | null;
+  isCustom?: boolean;
+}
+
+export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps) {
+  const { user, loading: authLoading, isConfigured, signInWithGoogle, setCreditsRemaining } = useAuth();
+  const [profile, setProfile] = useState<MasterProfile>(EMPTY_MASTER_PROFILE);
+  const [companyName, setCompanyName] = useState(job?.company_name ?? '');
+  const [jobTitle, setJobTitle] = useState(job?.title ?? '');
+  const [jdText, setJdText] = useState(job?.jd_text ?? '');
+  const [tailored, setTailored] = useState<TailoredResume | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
+
+  useEffect(() => {
+    if (authLoading) return;
+
+    const initBaseline = (loaded: MasterProfile) => {
+      setProfile(loaded);
+      const baseline = scoreResumeAgainstJd(
+        loaded,
+        job?.jd_text ?? '',
+        job?.extracted_skills ?? []
+      );
+      setTailored({
+        atsScoreBefore: baseline.score,
+        atsScoreAfter: baseline.score,
+        matchedKeywords: baseline.matchedKeywords,
+        missingSkills: baseline.missingSkills,
+        summary: `${loaded.education[0]?.degree || 'Computer Science fresher'} skilled in ${baseline.matchedKeywords
+          .slice(0, 6)
+          .join(', ') || 'software engineering and problem solving'}.`,
+        selectedExperience: loaded.experience.slice(0, 3),
+        selectedProjects: loaded.projects.slice(0, 3),
+        prioritizedSkills: loaded.skills,
+        coldEmailDraft: '',
+      });
+    };
+
+    if (isConfigured && !user) {
+      initBaseline(EMPTY_MASTER_PROFILE);
+      setLoadingProfile(false);
+      return;
+    }
+
+    fetch('/api/profile')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        initBaseline((data?.profile as MasterProfile) || EMPTY_MASTER_PROFILE);
+      })
+      .catch(() => {
+        initBaseline(EMPTY_MASTER_PROFILE);
+      })
+      .finally(() => setLoadingProfile(false));
+  }, [job, authLoading, isConfigured, user]);
+
+  const liveScore = useMemo(() => {
+    if (!tailored || !jdText.trim()) return null;
+    return scoreTailoredAgainstJd(
+      profile,
+      tailored.summary,
+      tailored.selectedExperience,
+      tailored.selectedProjects,
+      tailored.prioritizedSkills,
+      jdText,
+      job?.extracted_skills ?? []
+    );
+  }, [profile, tailored, jdText, job]);
+
+  const handleTailor = async () => {
+    if (!jdText.trim() || jdText.trim().length < 20) {
+      setError('Paste a full job description (at least 20 characters) before tailoring.');
+      return;
+    }
+    setGenerating(true);
+    setError(null);
+    setNote(null);
+    try {
+      const res = await fetch('/api/tailor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId: job?.id,
+          companyName: companyName || 'Target Company',
+          jobTitle: jobTitle || 'Software Engineer',
+          applyUrl: job?.apply_url,
+          jdText,
+          extractedSkills: job?.extracted_skills ?? [],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Tailoring failed.');
+      } else {
+        setTailored(data.tailored as TailoredResume);
+        if (typeof data.freeCreditsRemaining === 'number') {
+          setCreditsRemaining(data.freeCreditsRemaining);
+        }
+        setNote(
+          data.usedFallback
+            ? 'Tailored using deterministic zero-hallucination engine (saved to Application Vault). Add GEMINI_API_KEY for AI bullet rewriting.'
+            : 'Tailored with Gemini Flash (Zero-Hallucination Engine) and saved to Application Vault.'
+        );
+      }
+    } catch {
+      setError('Network error while tailoring resume.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleCopyColdEmail = async () => {
+    if (!tailored?.coldEmailDraft) return;
+    await navigator.clipboard.writeText(tailored.coldEmailDraft);
+    setCopiedEmail(true);
+    setTimeout(() => setCopiedEmail(false), 1800);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!tailored) return;
+    const mod = await import('@/components/PdfPreview');
+    const name = `${profile.basics.fullName || 'Resume'}_${companyName || 'ATS'}.pdf`;
+    await mod.downloadAtsPdf(profile, tailored, name);
+  };
+
+  const scoreBefore = tailored?.atsScoreBefore ?? liveScore?.score ?? 0;
+  const scoreAfter = Math.max(scoreBefore, tailored?.atsScoreAfter ?? liveScore?.score ?? 0);
+
+  if (loadingProfile) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-[#6366F1]" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative z-10 mx-auto max-w-[1440px] px-4 pb-16 pt-5 sm:px-6">
+      {/* Top Utility Strip */}
+      <div className="glass-surface mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[rgba(255,255,255,0.09)] px-2.5 py-1.5 text-xs text-[#94A3B8] hover:text-[#F8FAFC]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Jobs
+          </Link>
+          <div className="min-w-0">
+            <h1 className="truncate font-heading text-sm font-bold text-[#F8FAFC] sm:text-base">
+              {isCustom && !jobTitle ? 'Custom JD Resume Studio' : jobTitle || 'Resume Tailor Studio'}
+            </h1>
+            <p className="truncate text-xs text-[#94A3B8]">
+              {companyName || 'Paste any Greenhouse, Lever, or Ashby JD below'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* ATS Score Progression */}
+          <div className="flex items-center gap-2 rounded-full border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.75)] px-3 py-1 font-mono text-xs">
+            <span className="text-[#94A3B8]">{scoreBefore}%</span>
+            <ArrowRight className="h-3 w-3 text-[#6366F1]" />
+            <span className="font-semibold text-[#34D399]">{scoreAfter}%</span>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleCopyColdEmail}
+            disabled={!tailored?.coldEmailDraft}
+          >
+            {copiedEmail ? (
+              <Check className="h-3.5 w-3.5 text-[#34D399]" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            {copiedEmail ? 'Copied!' : 'Copy Cold Email'}
+          </Button>
+
+          {job?.apply_url ? (
+            <Button asChild variant="outline" size="sm">
+              <a href={job.apply_url} target="_blank" rel="noopener noreferrer">
+                Apply <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            </Button>
+          ) : null}
+
+          <Button variant="gradient" size="sm" onClick={handleDownloadPdf} disabled={!tailored}>
+            <Download className="h-3.5 w-3.5" />
+            Download 1-Page ATS PDF
+          </Button>
+        </div>
+      </div>
+
+      {note ? (
+        <div className="pill-verified mb-4 rounded-lg px-4 py-2 text-xs">{note}</div>
+      ) : null}
+      {error ? (
+        <div className="pill-trap mb-4 rounded-lg px-4 py-2 text-xs">{error}</div>
+      ) : null}
+
+      {/* Mobile 2-Tab Switcher (< lg) */}
+      <div className="glass-surface mb-4 grid grid-cols-2 gap-1.5 rounded-xl p-1.5 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileTab('edit')}
+          className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
+            mobileTab === 'edit'
+              ? 'bg-[rgba(99,102,241,0.24)] text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.45)]'
+              : 'text-[#94A3B8]'
+          }`}
+        >
+          Edit Content
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab('preview')}
+          className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
+            mobileTab === 'preview'
+              ? 'bg-[rgba(34,211,238,0.18)] text-[#22D3EE] ring-1 ring-[rgba(34,211,238,0.4)]'
+              : 'text-[#94A3B8]'
+          }`}
+        >
+          Preview &amp; Download PDF
+        </button>
+      </div>
+
+      {/* 50/50 Split Screen on desktop; 2-tab view on mobile */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Left: Scrollable Dark Editor */}
+        <div
+          className={`space-y-4 lg:block lg:max-h-[820px] lg:overflow-y-auto lg:pr-2 ${
+            mobileTab === 'edit' ? 'block' : 'hidden'
+          }`}
+        >
+          {/* Job Input / Context Card */}
+          <div className="glass-card rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-heading text-sm font-semibold text-[#F8FAFC]">
+                1. Target Job Description
+              </h2>
+              <Button
+                variant="gradient"
+                size="sm"
+                onClick={handleTailor}
+                disabled={generating}
+              >
+                {generating ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {generating ? 'Aligning...' : 'Generate Tailored Resume'}
+              </Button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>Company</Label>
+                <Input
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="Stripe"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Role Title</Label>
+                <Input
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="Software Engineer Intern"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Job Description Text</Label>
+              <Textarea
+                value={jdText}
+                onChange={(e) => setJdText(e.target.value)}
+                rows={4}
+                placeholder="Paste the complete JD here for deterministic keyword scoring and zero-hallucination alignment..."
+              />
+            </div>
+          </div>
+
+          {/* Matched vs Missing Skills */}
+          {tailored ? (
+            <div className="glass-card rounded-xl p-4 space-y-3">
+              <h2 className="font-heading text-sm font-semibold text-[#F8FAFC]">
+                2. Zero-Hallucination Skill Gap Check
+              </h2>
+              <div>
+                <p className="mb-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#34D399]">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Matched Skills ({(liveScore?.matchedKeywords ?? tailored.matchedKeywords).length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(liveScore?.matchedKeywords ?? tailored.matchedKeywords).length > 0 ? (
+                    (liveScore?.matchedKeywords ?? tailored.matchedKeywords).map((kw) => (
+                      <Badge key={kw} variant="verified" className="font-mono text-[10px]">
+                        {kw}
+                      </Badge>
+                    ))
+                  ) : (
+                    <span className="text-xs text-[#64748B]">Add skills in /profile or paste a JD.</span>
+                  )}
+                </div>
+              </div>
+              <div>
+                <p className="mb-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#FBBF24]">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Missing Skills (NEVER invented) (
+                  {(liveScore?.missingSkills ?? tailored.missingSkills).length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(liveScore?.missingSkills ?? tailored.missingSkills).length > 0 ? (
+                    (liveScore?.missingSkills ?? tailored.missingSkills).map((kw) => (
+                      <Badge key={kw} variant="trap" className="font-mono text-[10px]">
+                        {kw}
+                      </Badge>
+                    ))
+                  ) : (
+                    <span className="text-xs text-[#34D399]">Zero gaps detected for this JD!</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Editable Summary, Projects & Bullets */}
+          {tailored ? (
+            <div className="glass-card rounded-xl p-4 space-y-4">
+              <h2 className="font-heading text-sm font-semibold text-[#F8FAFC]">
+                3. Edit Tailored Content (1-Page Budget)
+              </h2>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <Label>Summary</Label>
+                  <span className="font-mono text-[10px] text-[#64748B]">
+                    {tailored.summary.length}/260 chars
+                  </span>
+                </div>
+                <Textarea
+                  value={tailored.summary}
+                  maxLength={260}
+                  rows={3}
+                  onChange={(e) => setTailored({ ...tailored, summary: e.target.value })}
+                />
+              </div>
+
+              {/* Experience bullets */}
+              {tailored.selectedExperience.map((exp, idx) => (
+                <div
+                  key={`edit-exp-${idx}`}
+                  className="space-y-2 rounded-lg border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.45)] p-3"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#F8FAFC]">
+                      {exp.role} — {exp.company}
+                    </span>
+                    <span className="font-mono text-[10px] text-[#22D3EE]">Experience</span>
+                  </div>
+                  <Textarea
+                    rows={3}
+                    value={exp.bullets.join('\n')}
+                    onChange={(e) => {
+                      const next = [...tailored.selectedExperience];
+                      next[idx] = { ...exp, bullets: e.target.value.split('\n').slice(0, 3) };
+                      setTailored({ ...tailored, selectedExperience: next });
+                    }}
+                  />
+                </div>
+              ))}
+
+              {/* Selected projects */}
+              {tailored.selectedProjects.map((proj, idx) => (
+                <div
+                  key={`edit-proj-${idx}`}
+                  className="space-y-2 rounded-lg border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.45)] p-3"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#F8FAFC]">{proj.name}</span>
+                    <span className="font-mono text-[10px] text-[#A78BFA]">
+                      Project {idx + 1}/3
+                    </span>
+                  </div>
+                  <Textarea
+                    rows={3}
+                    value={proj.bullets.join('\n')}
+                    onChange={(e) => {
+                      const next = [...tailored.selectedProjects];
+                      next[idx] = { ...proj, bullets: e.target.value.split('\n').slice(0, 3) };
+                      setTailored({ ...tailored, selectedProjects: next });
+                    }}
+                  />
+                </div>
+              ))}
+
+              {/* Cold Email Draft */}
+              {tailored.coldEmailDraft ? (
+                <div className="space-y-1">
+                  <Label>Cold Email / Referral Outreach Draft</Label>
+                  <Textarea
+                    rows={3}
+                    value={tailored.coldEmailDraft}
+                    onChange={(e) =>
+                      setTailored({ ...tailored, coldEmailDraft: e.target.value })
+                    }
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Right: Crisp Pure-White Floating 1-Page Vector PDF Preview */}
+        <div
+          className={`space-y-3 lg:sticky lg:top-20 lg:block lg:h-fit ${
+            mobileTab === 'preview' ? 'block' : 'hidden'
+          }`}
+        >
+          {isConfigured && !user ? (
+            <div className="glass-surface flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-xs">
+              <span className="text-[#CBD5E1]">
+                Sign in with Google to tailor with your Master Profile &amp; save to Vault.
+              </span>
+              <Button variant="gradient" size="sm" onClick={signInWithGoogle}>
+                Sign in with Google
+              </Button>
+            </div>
+          ) : null}
+          {tailored ? (
+            <PdfPreview
+              profile={profile}
+              tailored={tailored}
+              fileName={`${profile.basics.fullName || 'Resume'}_${companyName || 'ATS'}.pdf`}
+            />
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

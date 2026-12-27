@@ -1,0 +1,57 @@
+{
+  "manifest_version": 3,
+  "name": "FresherATS Co-Pilot",
+  "version": "1.1.0",
+  "description": "Zero-hallucination 1-page ATS PDF tailor, skill matcher, and India-first autofill side panel for Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, and Workday.",
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "*://boards.greenhouse.io/*",
+    "*://job-boards.greenhouse.io/*",
+    "*://jobs.lever.co/*",
+    "*://jobs.ashbyhq.com/*",
+    "*://jobs.smartrecruiters.com/*",
+    "*://*.smartrecruiters.com/*",
+    "*://apply.workable.com/*",
+    "*://*.recruitee.com/*",
+    "*://*.myworkdayjobs.com/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "http://localhost:3000/*",
+      "https://*.vercel.app/*",
+      "https://*.apnagaonbazaar.in/*"
+    ]
+  },
+  "action": {
+    "default_title": "Open FresherATS Side Panel"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "src/background/index.ts",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://boards.greenhouse.io/*",
+        "*://job-boards.greenhouse.io/*",
+        "*://jobs.lever.co/*",
+        "*://jobs.ashbyhq.com/*",
+        "*://jobs.smartrecruiters.com/*",
+        "*://*.smartrecruiters.com/*",
+        "*://apply.workable.com/*",
+        "*://*.recruitee.com/*",
+        "*://*.myworkdayjobs.com/*"
+      ],
+      "js": ["src/content/index.ts"],
+      "run_at": "document_idle"
+    }
+  ]
+}

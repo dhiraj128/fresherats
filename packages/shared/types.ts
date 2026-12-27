@@ -1,0 +1,350 @@
+export interface MasterProfile {
+  basics: {
+    fullName: string;
+    email: string;
+    phone: string;
+    location: string;
+    linkedin?: string;
+    github?: string;
+    portfolio?: string;
+  };
+  education: Array<{
+    degree: string;
+    institution: string;
+    startYear: string;
+    endYear: string;
+    score: string;
+  }>;
+  experience: Array<{
+    company: string;
+    role: string;
+    location: string;
+    duration: string;
+    bullets: string[];
+  }>;
+  projects: Array<{
+    name: string;
+    techStack: string[];
+    link?: string;
+    bullets: string[];
+  }>;
+  skills: {
+    languages: string[];
+    frameworks: string[];
+    tools: string[];
+  };
+  certifications: Array<{
+    name: string;
+    issuer: string;
+    year: string;
+  }>;
+  autofillDefaults: {
+    noticePeriod: string;
+    currentCtc: string;
+    expectedCtc: string;
+    willingToRelocate: boolean;
+    workAuthorizationIndia: boolean;
+  };
+}
+
+export interface TailoredResume {
+  atsScoreBefore: number;
+  atsScoreAfter: number;
+  matchedKeywords: string[];
+  missingSkills: string[];
+  summary: string;
+  selectedExperience: MasterProfile['experience'];
+  selectedProjects: MasterProfile['projects'];
+  prioritizedSkills: MasterProfile['skills'];
+  coldEmailDraft: string;
+}
+
+export const ATS_PLATFORMS = [
+  'greenhouse',
+  'lever',
+  'ashby',
+  'smartrecruiters',
+  'workable',
+  'recruitee',
+  'workday',
+] as const;
+
+export type AtsType = (typeof ATS_PLATFORMS)[number];
+
+export const ATS_DISPLAY_META: Record<
+  AtsType,
+  { label: string; color: string; bg: string; border: string }
+> = {
+  greenhouse: {
+    label: 'Greenhouse',
+    color: '#A78BFA',
+    bg: 'rgba(167,139,250,0.15)',
+    border: 'rgba(167,139,250,0.32)',
+  },
+  lever: {
+    label: 'Lever',
+    color: '#22D3EE',
+    bg: 'rgba(34,211,238,0.15)',
+    border: 'rgba(34,211,238,0.32)',
+  },
+  ashby: {
+    label: 'Ashby',
+    color: '#67E8F9',
+    bg: 'rgba(103,232,249,0.14)',
+    border: 'rgba(103,232,249,0.32)',
+  },
+  smartrecruiters: {
+    label: 'SmartRecruiters',
+    color: '#F472B6',
+    bg: 'rgba(244,114,182,0.14)',
+    border: 'rgba(244,114,182,0.32)',
+  },
+  workable: {
+    label: 'Workable',
+    color: '#818CF8',
+    bg: 'rgba(129,140,248,0.15)',
+    border: 'rgba(129,140,248,0.32)',
+  },
+  recruitee: {
+    label: 'Recruitee',
+    color: '#34D399',
+    bg: 'rgba(52,211,153,0.14)',
+    border: 'rgba(52,211,153,0.30)',
+  },
+  workday: {
+    label: 'Workday',
+    color: '#60A5FA',
+    bg: 'rgba(96,165,250,0.15)',
+    border: 'rgba(96,165,250,0.32)',
+  },
+};
+
+export type RoleCategory =
+  | 'Software Engineering'
+  | 'Frontend'
+  | 'Backend'
+  | 'Full Stack'
+  | 'Data & AI'
+  | 'DevOps & Cloud'
+  | 'QA & Testing'
+  | 'Product & Design';
+
+/**
+ * Lightweight list projection (excludes jd_text to protect Supabase free 5 GB egress).
+ */
+export interface JobListItem {
+  id: string;
+  ats_type: AtsType;
+  company_name: string;
+  title: string;
+  role_category: string;
+  location: string;
+  is_remote: boolean;
+  apply_url: string;
+  extracted_skills: string[];
+  is_true_fresher: boolean;
+  trap_reason: string | null;
+  posted_at: string | null;
+  last_seen_at: string;
+}
+
+export interface Job extends JobListItem {
+  external_id: string;
+  jd_text: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export type PlanType =
+  | 'free'
+  | 'pro'
+  | 'apply_pass'
+  | 'placement_season'
+  | 'placement_complete';
+
+export interface PlanDefinition {
+  id: 'free' | 'apply_pass' | 'placement_season' | 'placement_complete';
+  name: string;
+  priceInr: number;
+  amountPaise: number;
+  billingLabel: string;
+  durationDays: number | null;
+  highlight?: string;
+  description: string;
+  features: string[];
+  unlocksPrepKit: boolean;
+}
+
+export const PLAN_CATALOG: PlanDefinition[] = [
+  {
+    id: 'free',
+    name: 'Free Starter',
+    priceInr: 0,
+    amountPaise: 0,
+    billingLabel: 'forever',
+    durationDays: null,
+    description: 'Start applying direct to verified fresher roles right away.',
+    features: [
+      'Unlimited verified Direct-ATS job board',
+      'Automatic 2+ yr trap & bond scam filter',
+      '3 lifetime free AI tailored resumes',
+      'Basic application tracker & PDF export',
+      'Give 3, Get 3 referral bonus credits',
+    ],
+    unlocksPrepKit: false,
+  },
+  {
+    id: 'apply_pass',
+    name: 'Apply Pass',
+    priceInr: 149,
+    amountPaise: 14900,
+    billingLabel: '/ month',
+    durationDays: 30,
+    description: 'For active monthly off-campus application sprints.',
+    features: [
+      'Unlimited zero-hallucination AI resumes',
+      'Full 7-ATS Chrome Extension autofill',
+      'Grounded Q&A textarea helper',
+      'Resume Vault & 1-click PDF re-download',
+      'Cold email & referral DM generator',
+    ],
+    unlocksPrepKit: false,
+  },
+  {
+    id: 'placement_season',
+    name: 'Placement Season Pass',
+    priceInr: 399,
+    amountPaise: 39900,
+    billingLabel: 'one-time (3 months)',
+    durationDays: 90,
+    highlight: 'Most Popular',
+    description: '90 days of unlimited applying with zero auto-debit.',
+    features: [
+      'Everything in Apply Pass for 90 days',
+      'One-time payment — zero auto-debit',
+      'Instant fresh-role alerts & 24h feed',
+      'Priority vector PDF compilation',
+      'Full 7-ATS extension sync across devices',
+    ],
+    unlocksPrepKit: false,
+  },
+  {
+    id: 'placement_complete',
+    name: 'Placement Complete',
+    priceInr: 599,
+    amountPaise: 59900,
+    billingLabel: 'one-time (3 months)',
+    durationDays: 90,
+    highlight: 'Best Value',
+    description: 'Apply faster and defend your resume in every interview.',
+    features: [
+      'Everything in Placement Season Pass',
+      'Role Interview Prep Kit in /applications',
+      'JD-specific Project Grill Questions',
+      'Missing-Skill Interview Defense scripts',
+      'Personalized 60-second Intro Pitch',
+    ],
+    unlocksPrepKit: true,
+  },
+];
+
+export function isPaidPlan(plan?: string | null, expiresAt?: string | null): boolean {
+  if (!plan || plan === 'free') return false;
+  if (!expiresAt) return true;
+  return new Date(expiresAt).getTime() > Date.now();
+}
+
+export function canAccessInterviewPrep(plan?: string | null, expiresAt?: string | null): boolean {
+  if (!isPaidPlan(plan, expiresAt)) return false;
+  return plan === 'placement_complete';
+}
+
+export interface InterviewPrepKit {
+  projectGrillQuestions: Array<{ question: string; howToAnswer: string }>;
+  missingSkillDefense: Array<{ skill: string; defenseScript: string }>;
+  sixtySecondPitch: string;
+  referralDm: string;
+  generatedAt: string;
+}
+
+export type ApplicationStatus =
+  | 'saved'
+  | 'applied'
+  | 'assessment'
+  | 'interview'
+  | 'rejected'
+  | 'offer';
+
+export interface ApplicationRecord {
+  id: string;
+  user_id: string;
+  job_id: string | null;
+  company_name: string;
+  job_title: string;
+  apply_url: string;
+  tailored_resume: TailoredResume;
+  ats_score_before: number | null;
+  ats_score_after: number | null;
+  status: ApplicationStatus;
+  cold_email_draft?: string | null;
+  interview_prep?: InterviewPrepKit | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProfileRecord {
+  user_id: string;
+  full_name: string | null;
+  email: string | null;
+  master_profile: MasterProfile;
+  plan: PlanType;
+  plan_expires_at: string | null;
+  free_credits_remaining: number;
+  referral_code?: string | null;
+  total_referrals?: number;
+  updated_at: string;
+}
+
+export interface AtsScoreResult {
+  score: number;
+  matchedKeywords: string[];
+  missingSkills: string[];
+  jdKeywords: string[];
+}
+
+export const EMPTY_MASTER_PROFILE: MasterProfile = {
+  basics: {
+    fullName: '',
+    email: '',
+    phone: '',
+    location: '',
+    linkedin: '',
+    github: '',
+    portfolio: '',
+  },
+  education: [],
+  experience: [],
+  projects: [],
+  skills: {
+    languages: [],
+    frameworks: [],
+    tools: [],
+  },
+  certifications: [],
+  autofillDefaults: {
+    noticePeriod: 'Immediate / 0 Days',
+    currentCtc: '0 LPA (Fresher)',
+    expectedCtc: '6 - 12 LPA',
+    willingToRelocate: true,
+    workAuthorizationIndia: true,
+  },
+};
+
+export const ZERO_HALLUCINATION_TAILOR_SYSTEM_PROMPT = `You are an ATS Resume Alignment Engine for Indian college freshers.
+STRICT RULES:
+1. NEVER invent, add, or fabricate any skill, tool, language, company, metric, or project not explicitly present in MasterProfile.
+2. Select ONLY the 2 or 3 most relevant projects from MasterProfile that match the Job Description.
+3. Rewrite existing bullet points using strong action verbs and exact JD phrasing ONLY where the candidate genuinely performed that work.
+4. Keep strict 1-page budgets: summary <= 260 chars; max 3 bullets per experience/project; max 130 chars per bullet.
+5. List every required JD skill absent from MasterProfile inside missingSkills.
+6. Return ONLY valid JSON matching the TailoredResume interface.`;
