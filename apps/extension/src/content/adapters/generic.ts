@@ -7,6 +7,54 @@ export interface ScannedJobInfo {
   jdText: string;
   url: string;
   detectedQuestions: string[];
+  isAuthGate?: boolean;
+  fromCache?: boolean;
+  hasFileInput?: boolean;
+  hasFormFields?: boolean;
+}
+
+/**
+ * Detects whether the current ATS step is a Create Account / Sign In gate
+ * (common on Workday Step 1 before Autofill / My Information).
+ */
+export function detectAuthGate(): boolean {
+  const url = window.location.href.toLowerCase();
+  if (/\/(login|signin|sign-in|sign_in|create-account|register|auth)(\/|\?|$)/.test(url)) {
+    return true;
+  }
+
+  const passwordInput = document.querySelector<HTMLInputElement>('input[type="password"]');
+  const workdayAuth = document.querySelector(
+    '[data-automation-id="signInForm"], [data-automation-id="createAccountForm"], [data-automation-id="signInContent"], [data-automation-id="createAccountSubmitButton"], [data-automation-id="signInSubmitButton"]'
+  );
+  if (workdayAuth) return true;
+
+  if (passwordInput) {
+    const visible = passwordInput.offsetParent !== null;
+    if (visible) return true;
+  }
+
+  const headingText = Array.from(document.querySelectorAll('h1, h2, h3'))
+    .map((el) => (el.textContent || '').trim().toLowerCase())
+    .join(' | ');
+  if (/(create account|sign in to your account|sign in|log in to apply|already have an account)/.test(headingText)) {
+    const formCount = document.querySelectorAll('input[type="email"], input[type="password"], input[data-automation-id="email"]').length;
+    if (formCount >= 1) return true;
+  }
+
+  return false;
+}
+
+export function detectFormCapabilities(): {
+  hasFileInput: boolean;
+  hasFormFields: boolean;
+} {
+  const hasFileInput = document.querySelectorAll('input[type="file"]').length > 0;
+  const hasFormFields =
+    document.querySelectorAll(
+      'input[type="text"], input[type="email"], input[type="tel"], input:not([type]), textarea'
+    ).length >= 2;
+  return { hasFileInput, hasFormFields };
 }
 
 export interface AtsAdapter {

@@ -1,15 +1,18 @@
 {
   "manifest_version": 3,
   "name": "FresherATS Co-Pilot",
-  "version": "1.1.0",
-  "description": "Zero-hallucination 1-page ATS PDF tailor, skill matcher, and India-first autofill side panel for Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, and Workday.",
+  "version": "1.2.0",
+  "description": "Unified 1-Click ATS Co-Pilot: auto-scan skills, generate 1-page vector ATS PDF, auto-attach, and autofill across 7 direct-company ATS portals.",
   "permissions": [
     "sidePanel",
     "activeTab",
     "storage",
-    "scripting"
+    "scripting",
+    "tabs"
   ],
   "host_permissions": [
+    "https://fresherats-f3ee.vercel.app/*",
+    "https://*.vercel.app/*",
     "*://boards.greenhouse.io/*",
     "*://job-boards.greenhouse.io/*",
     "*://jobs.lever.co/*",
@@ -23,12 +26,13 @@
   "externally_connectable": {
     "matches": [
       "http://localhost:3000/*",
+      "https://fresherats-f3ee.vercel.app/*",
       "https://*.vercel.app/*",
       "https://*.apnagaonbazaar.in/*"
     ]
   },
   "action": {
-    "default_title": "Open FresherATS Side Panel"
+    "default_title": "Open FresherATS Co-Pilot"
   },
   "side_panel": {
     "default_path": "sidepanel.html"

@@ -229,7 +229,7 @@ export function ProfileForm() {
           <span className="text-[#CBD5E1]">
             Sign in with Google to save your Master Profile and auto-parse PDF resumes.
           </span>
-          <Button variant="gradient" size="sm" onClick={signInWithGoogle}>
+          <Button variant="gradient" size="sm" onClick={() => void signInWithGoogle()}>
             Sign in with Google
           </Button>
         </div>

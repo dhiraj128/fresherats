@@ -1,11 +1,25 @@
-const DEFAULT_API_BASE = 'http://localhost:3000';
+import type { MasterProfile } from '@fresher-ats/shared';
+
+export const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
+export const EXTENSION_VERSION = '1.2.0';
 
 export interface StoredAuthSession {
+  apiBaseUrl: string;
   accessToken: string | null;
   userId: string;
-  email: string;
-  apiBaseUrl: string;
+  userEmail: string;
+  masterProfile: MasterProfile | null;
   syncedAt: string;
+}
+
+export interface CachedJobEntry {
+  atsType: string;
+  company: string;
+  roleTitle: string;
+  jdText: string;
+  skills: string[];
+  url: string;
+  cachedAt: string;
 }
 
 // Open Chrome Side Panel when clicking the extension toolbar icon
@@ -17,7 +31,7 @@ chrome.runtime.onInstalled.addListener(() => {
   }
 });
 
-// Listen for live handshake & session sync from /extension (externally_connectable)
+// Handle live handshake & session+profile sync from /extension (externally_connectable)
 chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
   const type = message?.type;
 
@@ -27,9 +41,13 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
       sendResponse({
         ok: true,
         pong: true,
-        version: '1.1.0',
-        hasSession: Boolean(auth?.accessToken),
-        userEmail: auth?.email ?? null,
+        version: EXTENSION_VERSION,
+        hasSession: Boolean(auth?.accessToken || auth?.userEmail),
+        hasProfile: Boolean(
+          auth?.masterProfile && auth.masterProfile.basics?.fullName?.trim()
+        ),
+        userEmail: auth?.userEmail ?? null,
+        apiBaseUrl: auth?.apiBaseUrl ?? PROD_API_BASE,
         syncedAt: auth?.syncedAt ?? null,
       });
     });
@@ -38,19 +56,52 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
 
   if (type === 'SYNC_SESSION' || type === 'FRESHER_ATS_AUTH_SYNC') {
     const payload = message.session ?? message.payload ?? {};
-    const session: StoredAuthSession = {
-      accessToken: payload.accessToken ?? null,
-      userId: payload.userId ?? '',
-      email: payload.email ?? '',
-      apiBaseUrl: payload.apiBaseUrl ?? DEFAULT_API_BASE,
-      syncedAt: new Date().toISOString(),
-    };
-    chrome.storage.local.set({ fresherAtsAuth: session }, () => {
-      sendResponse({
-        ok: true,
-        synced: true,
-        syncedAt: session.syncedAt,
-        hasToken: Boolean(session.accessToken),
+    const rawBase = typeof payload.apiBaseUrl === 'string' ? payload.apiBaseUrl.trim() : '';
+    const apiBaseUrl =
+      rawBase && /^https?:\/\//i.test(rawBase) ? rawBase.replace(/\/$/, '') : PROD_API_BASE;
+
+    chrome.storage.local.get(['fresherAtsAuth'], (existing) => {
+      const prev = existing.fresherAtsAuth as StoredAuthSession | undefined;
+      const incomingProfile = (payload.masterProfile ?? prev?.masterProfile ?? null) as
+        | MasterProfile
+        | null;
+      const session: StoredAuthSession = {
+        apiBaseUrl,
+        accessToken: payload.accessToken ?? prev?.accessToken ?? null,
+        userId: String(payload.userId ?? prev?.userId ?? ''),
+        userEmail: String(payload.userEmail ?? payload.email ?? prev?.userEmail ?? ''),
+        masterProfile: incomingProfile,
+        syncedAt: new Date().toISOString(),
+      };
+
+      chrome.storage.local.set({ fresherAtsAuth: session }, async () => {
+        // If web page didn't include masterProfile, opportunistically pull it now
+        if (!session.masterProfile && session.accessToken) {
+          try {
+            const res = await fetch(`${session.apiBaseUrl}/api/profile`, {
+              headers: {
+                Authorization: `Bearer ${session.accessToken}`,
+                Accept: 'application/json',
+              },
+            });
+            if (res.ok) {
+              const json = await res.json();
+              if (json?.profile) {
+                session.masterProfile = json.profile as MasterProfile;
+                await chrome.storage.local.set({ fresherAtsAuth: session });
+              }
+            }
+          } catch {
+            // Non-fatal; side panel will retry on open
+          }
+        }
+        sendResponse({
+          ok: true,
+          synced: true,
+          syncedAt: session.syncedAt,
+          hasToken: Boolean(session.accessToken),
+          hasProfile: Boolean(session.masterProfile),
+        });
       });
     });
     return true;
@@ -59,8 +110,39 @@ chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) =>
   return false;
 });
 
-// Internal API proxy for the Side Panel (avoids cross-origin cookie/header issues)
+// Internal messages from Content Scripts & Side Panel
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === 'CACHE_JOB_FOR_HOST') {
+    const { hostname, job } = message as {
+      hostname: string;
+      job: CachedJobEntry;
+    };
+    if (!hostname || !job?.jdText) {
+      sendResponse({ ok: false });
+      return false;
+    }
+    chrome.storage.local.get(['cachedJobsByHost'], (data) => {
+      const map = (data.cachedJobsByHost as Record<string, CachedJobEntry>) || {};
+      map[hostname.toLowerCase()] = {
+        ...job,
+        cachedAt: new Date().toISOString(),
+      };
+      chrome.storage.local.set({ cachedJobsByHost: map }, () => {
+        sendResponse({ ok: true });
+      });
+    });
+    return true;
+  }
+
+  if (message?.type === 'GET_CACHED_JOB_FOR_HOST') {
+    const hostname = String(message.hostname || '').toLowerCase();
+    chrome.storage.local.get(['cachedJobsByHost'], (data) => {
+      const map = (data.cachedJobsByHost as Record<string, CachedJobEntry>) || {};
+      sendResponse({ ok: true, job: map[hostname] ?? null });
+    });
+    return true;
+  }
+
   if (message?.type === 'API_PROXY') {
     const { path, method = 'GET', body } = message as {
       path: string;
@@ -70,9 +152,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     chrome.storage.local.get(['fresherAtsAuth'], async (data) => {
       const auth = data.fresherAtsAuth as StoredAuthSession | undefined;
-      const baseUrl = auth?.apiBaseUrl || DEFAULT_API_BASE;
+      // Never fall back to localhost in production builds
+      const baseUrl = (auth?.apiBaseUrl || PROD_API_BASE).replace(/\/$/, '');
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
+        Accept: 'application/json',
       };
       if (auth?.accessToken) {
         headers.Authorization = `Bearer ${auth.accessToken}`;
@@ -84,17 +168,38 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           headers,
           body: body ? JSON.stringify(body) : undefined,
         });
-        const json = await res.json();
-        sendResponse({ ok: res.ok, status: res.status, data: json });
+        let json: Record<string, unknown> = {};
+        try {
+          json = (await res.json()) as Record<string, unknown>;
+        } catch {
+          json = {};
+        }
+
+        // Keep cached masterProfile fresh when /api/profile succeeds
+        if (res.ok && path === '/api/profile' && json.profile && auth) {
+          const updated: StoredAuthSession = {
+            ...auth,
+            masterProfile: json.profile as MasterProfile,
+            syncedAt: new Date().toISOString(),
+          };
+          chrome.storage.local.set({ fresherAtsAuth: updated });
+        }
+
+        sendResponse({ ok: res.ok, status: res.status, data: json, baseUrl });
       } catch (err) {
         sendResponse({
           ok: false,
           status: 0,
-          error: err instanceof Error ? err.message : 'API unreachable',
+          baseUrl,
+          error:
+            err instanceof Error
+              ? `${err.message} (${baseUrl})`
+              : `Network error reaching ${baseUrl}`,
         });
       }
     });
     return true;
   }
+
   return false;
 });

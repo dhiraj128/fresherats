@@ -167,7 +167,7 @@ export function ApplicationsClient() {
           <span className="text-[#CBD5E1]">
             Sign in with Google to view your saved tailored resumes and application tracker.
           </span>
-          <Button variant="gradient" size="sm" onClick={signInWithGoogle}>
+          <Button variant="gradient" size="sm" onClick={() => void signInWithGoogle()}>
             Sign in with Google
           </Button>
         </div>

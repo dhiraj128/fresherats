@@ -1,10 +1,16 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { corsPreflight } from '@/lib/cors';
 
 const PLACEHOLDER_URL = 'https://your-project.supabase.co';
 const PLACEHOLDER_ANON = 'your-anon-key';
 
 export async function middleware(request: NextRequest) {
+  // Immediately satisfy CORS preflight OPTIONS requests for chrome-extension://* origins
+  if (request.method === 'OPTIONS' && request.nextUrl.pathname.startsWith('/api/')) {
+    return corsPreflight(request);
+  }
+
   let response = NextResponse.next({
     request: { headers: request.headers },
   });

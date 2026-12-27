@@ -114,7 +114,7 @@ export function Navbar() {
               ) : null}
             </div>
           ) : (
-            <Button variant="gradient" size="sm" onClick={signInWithGoogle}>
+            <Button variant="gradient" size="sm" onClick={() => void signInWithGoogle()}>
               Sign in with Google
             </Button>
           )}

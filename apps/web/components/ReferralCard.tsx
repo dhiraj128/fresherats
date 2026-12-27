@@ -57,7 +57,7 @@ export function ReferralCard() {
           <span className="text-[#94A3B8]">
             Sign in with Google to generate your unique referral link.
           </span>
-          <Button variant="gradient" size="sm" onClick={signInWithGoogle}>
+          <Button variant="gradient" size="sm" onClick={() => void signInWithGoogle()}>
             Sign in with Google
           </Button>
         </div>

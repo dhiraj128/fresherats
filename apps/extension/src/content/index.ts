@@ -1,6 +1,9 @@
-import type { MasterProfile } from '@fresher-ats/shared';
+import { extractKeywordsFromText, type MasterProfile } from '@fresher-ats/shared';
 import {
   type AtsAdapter,
+  type ScannedJobInfo,
+  detectAuthGate,
+  detectFormCapabilities,
   fillMatchingInputs,
   findOpenTextareas,
   insertAnswerIntoTextarea,
@@ -13,6 +16,16 @@ import { workableAdapter } from './adapters/workable';
 import { recruiteeAdapter } from './adapters/recruitee';
 import { workdayAdapter } from './adapters/workday';
 import { attachPdfBytesToFileInput } from './file-injector';
+
+interface CachedJobEntry {
+  atsType: string;
+  company: string;
+  roleTitle: string;
+  jdText: string;
+  skills: string[];
+  url: string;
+  cachedAt: string;
+}
 
 const fallbackAdapter: AtsAdapter = {
   name: 'generic',
@@ -52,12 +65,131 @@ function getActiveAdapter(): AtsAdapter {
   return ADAPTERS.find((adapter) => adapter.matches(host)) ?? fallbackAdapter;
 }
 
+function isApplicationWizardTitle(title: string): boolean {
+  return /^(create account|sign in|log in|autofill with resume|my information|my experience|application questions|voluntary disclosures|self identify|review|apply)/i.test(
+    title.trim()
+  );
+}
+
+function looksLikeRealJobPosting(job: ScannedJobInfo, isAuthGate: boolean): boolean {
+  if (isAuthGate) return false;
+  if (!job.jdText || job.jdText.length < 220) return false;
+  const urlLower = window.location.href.toLowerCase();
+  // Avoid overwriting real JD with generic "My Information" / "Autofill with Resume" wizard text
+  if (/\/(apply|autofillwithresume|myinformation|myexperience|applicationquestions)(\/|\?|$)/.test(urlLower)) {
+    const jdNode = document.querySelector(
+      '[data-automation-id="jobPostingDescription"], #content .job__description, [itemprop="description"], [data-ui="job-description"], [data-testid="offer-description"]'
+    );
+    if (!jdNode) return false;
+  }
+  if (isApplicationWizardTitle(job.title)) return false;
+  return true;
+}
+
+async function readCachedJobForHost(hostname: string): Promise<CachedJobEntry | null> {
+  try {
+    const data = await chrome.storage.local.get(['cachedJobsByHost']);
+    const map = (data.cachedJobsByHost as Record<string, CachedJobEntry>) || {};
+    return map[hostname.toLowerCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveCachedJobForHost(hostname: string, job: ScannedJobInfo): Promise<void> {
+  const entry: CachedJobEntry = {
+    atsType: job.atsType,
+    company: job.company,
+    roleTitle: job.title,
+    jdText: job.jdText.slice(0, 12000),
+    skills: extractKeywordsFromText(job.jdText),
+    url: job.url,
+    cachedAt: new Date().toISOString(),
+  };
+  try {
+    const data = await chrome.storage.local.get(['cachedJobsByHost']);
+    const map = (data.cachedJobsByHost as Record<string, CachedJobEntry>) || {};
+    map[hostname.toLowerCase()] = entry;
+    await chrome.storage.local.set({ cachedJobsByHost: map });
+  } catch {
+    // Best-effort storage
+  }
+}
+
+async function scanWithCache(): Promise<ScannedJobInfo> {
+  const adapter = getActiveAdapter();
+  const hostname = window.location.hostname.toLowerCase();
+  const live = adapter.scanJob();
+  const isAuthGate = detectAuthGate();
+  const caps = detectFormCapabilities();
+  const questions = findOpenTextareas();
+
+  if (looksLikeRealJobPosting(live, isAuthGate)) {
+    await saveCachedJobForHost(hostname, live);
+    return {
+      ...live,
+      detectedQuestions: questions,
+      isAuthGate: false,
+      fromCache: false,
+      ...caps,
+    };
+  }
+
+  // On Create Account / Sign In, Autofill with Resume, or My Information: reuse cached JD!
+  const cached = await readCachedJobForHost(hostname);
+  if (cached) {
+    return {
+      atsType: adapter.name,
+      title: cached.roleTitle || live.title,
+      company: cached.company || live.company,
+      jdText: cached.jdText,
+      url: cached.url || live.url,
+      detectedQuestions: questions,
+      isAuthGate,
+      fromCache: true,
+      ...caps,
+    };
+  }
+
+  return {
+    ...live,
+    detectedQuestions: questions,
+    isAuthGate,
+    fromCache: false,
+    ...caps,
+  };
+}
+
+// Automatically cache JD when visiting a posting page (including Workday React SPA steps)
+let cacheTimer: number | null = null;
+function scheduleAutoCache() {
+  if (cacheTimer !== null) window.clearTimeout(cacheTimer);
+  cacheTimer = window.setTimeout(() => {
+    void scanWithCache();
+  }, 600);
+}
+
+scheduleAutoCache();
+
+// Hook SPA route transitions (Workday / Ashby / Greenhouse React routers)
+let lastUrl = window.location.href;
+window.setInterval(() => {
+  if (window.location.href !== lastUrl) {
+    lastUrl = window.location.href;
+    scheduleAutoCache();
+  }
+}, 1200);
+
+window.addEventListener('popstate', scheduleAutoCache);
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const adapter = getActiveAdapter();
 
   if (message?.type === 'SCAN_JD') {
-    sendResponse({ ok: true, job: adapter.scanJob() });
-    return false;
+    void scanWithCache().then((job) => {
+      sendResponse({ ok: true, job });
+    });
+    return true;
   }
 
   if (message?.type === 'AUTOFILL_FIELDS') {

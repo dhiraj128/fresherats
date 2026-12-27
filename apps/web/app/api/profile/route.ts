@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
-import { NextResponse } from 'next/server';
 import {
   EMPTY_MASTER_PROFILE,
   isPaidPlan,
   type MasterProfile,
   type PlanType,
 } from '@fresher-ats/shared';
+import { corsJson, corsPreflight } from '@/lib/cors';
 import { createSupabaseAdminClient, resolveAuthContext } from '@/lib/supabase-server';
 import { getLocalProfile, saveLocalProfile } from '@/lib/local-store';
 
@@ -13,16 +13,20 @@ function makeReferralCode(userId: string): string {
   return `FA-${crypto.createHash('md5').update(userId).digest('hex').slice(0, 8).toUpperCase()}`;
 }
 
+export async function OPTIONS(request: Request) {
+  return corsPreflight(request);
+}
+
 export async function GET(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
   if (auth.mode === 'local' || !auth.supabase) {
     const profile = getLocalProfile();
     const paid = isPaidPlan(profile.plan, profile.plan_expires_at);
-    return NextResponse.json({
+    return corsJson(request, {
       profile: profile.master_profile,
       plan: profile.plan,
       planExpiresAt: profile.plan_expires_at,
@@ -40,20 +44,23 @@ export async function GET(request: Request) {
     .eq('user_id', auth.userId)
     .maybeSingle();
 
-  const plan = ((row?.plan as PlanType | undefined) ?? 'free');
+  const plan = (row?.plan as PlanType | undefined) ?? 'free';
   const planExpiresAt = (row?.plan_expires_at as string | null | undefined) ?? null;
   const freeCreditsRemaining =
     typeof row?.free_credits_remaining === 'number'
       ? row.free_credits_remaining
       : 3;
-  const referralCode = (row?.referral_code as string | undefined) || makeReferralCode(auth.userId);
-  const totalReferrals = typeof row?.total_referrals === 'number' ? row.total_referrals : 0;
+  const referralCode =
+    (row?.referral_code as string | undefined) || makeReferralCode(auth.userId);
+  const totalReferrals =
+    typeof row?.total_referrals === 'number' ? row.total_referrals : 0;
 
-  const masterProfile = (row?.master_profile && Object.keys(row.master_profile).length > 0
+  const masterProfile = (row?.master_profile &&
+  Object.keys(row.master_profile).length > 0
     ? row.master_profile
     : EMPTY_MASTER_PROFILE) as MasterProfile;
 
-  return NextResponse.json({
+  return corsJson(request, {
     profile: masterProfile,
     plan,
     planExpiresAt,
@@ -68,18 +75,19 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
   let body: { profile?: MasterProfile };
   try {
     body = (await request.json()) as { profile?: MasterProfile };
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    return corsJson(request, { error: 'Invalid JSON payload' }, { status: 400 });
   }
 
   if (!body.profile || !body.profile.basics || !body.profile.skills) {
-    return NextResponse.json(
+    return corsJson(
+      request,
       { error: 'Invalid MasterProfile payload' },
       { status: 400 }
     );
@@ -92,7 +100,7 @@ export async function PUT(request: Request) {
 
   if (auth.mode === 'local' || !auth.supabase) {
     const saved = saveLocalProfile(sanitized);
-    return NextResponse.json({
+    return corsJson(request, {
       profile: saved.master_profile,
       updatedAt: saved.updated_at,
       referralBonusAwarded: false,
@@ -111,10 +119,9 @@ export async function PUT(request: Request) {
   });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return corsJson(request, { error: error.message }, { status: 500 });
   }
 
-  // Trigger "Give 3, Get 3" bonus once when a referred user saves their profile
   let referralBonusAwarded = false;
   const admin = createSupabaseAdminClient();
   if (admin && sanitized.basics.fullName?.trim()) {
@@ -124,7 +131,7 @@ export async function PUT(request: Request) {
     referralBonusAwarded = Boolean(bonus);
   }
 
-  return NextResponse.json({
+  return corsJson(request, {
     profile: sanitized,
     updatedAt: now,
     referralBonusAwarded,

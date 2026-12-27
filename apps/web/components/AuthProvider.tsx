@@ -23,7 +23,7 @@ interface AuthContextValue {
   referralCode: string | null;
   totalReferrals: number;
   isConfigured: boolean;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: (nextPath?: string) => Promise<void>;
   signOut: () => Promise<void>;
   setCreditsRemaining: (count: number) => void;
   refreshProfileMeta: () => Promise<void>;
@@ -132,17 +132,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshProfileMeta();
   }, [user, refreshProfileMeta]);
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (nextPath?: string) => {
     if (!configured) {
       setUser(LOCAL_DEMO_USER);
       return;
     }
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
+    const redirectTo =
+      nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//')
+        ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`
+        : `${window.location.origin}/auth/callback`;
     await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
+        redirectTo,
         queryParams: { prompt: 'select_account' },
       },
     });

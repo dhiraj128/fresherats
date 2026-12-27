@@ -1,36 +1,40 @@
-import { NextResponse } from 'next/server';
 import {
   EMPTY_MASTER_PROFILE,
   canAccessInterviewPrep,
   type ApplicationRecord,
   type MasterProfile,
 } from '@fresher-ats/shared';
+import { corsJson, corsPreflight } from '@/lib/cors';
 import { resolveAuthContext } from '@/lib/supabase-server';
 import { getLocalProfile, listLocalApplications } from '@/lib/local-store';
 import { generateInterviewPrepKit } from '@/lib/llm';
 
+export async function OPTIONS(request: Request) {
+  return corsPreflight(request);
+}
+
 export async function POST(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
   let body: { applicationId?: string };
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    return corsJson(request, { error: 'Invalid JSON payload' }, { status: 400 });
   }
 
   const appId = body.applicationId?.trim();
   if (!appId) {
-    return NextResponse.json({ error: 'applicationId is required' }, { status: 400 });
+    return corsJson(request, { error: 'applicationId is required' }, { status: 400 });
   }
 
   if (auth.mode === 'local' || !auth.supabase) {
     const app = listLocalApplications().find((a) => a.id === appId);
     if (!app) {
-      return NextResponse.json({ error: 'Application not found' }, { status: 404 });
+      return corsJson(request, { error: 'Application not found' }, { status: 404 });
     }
     const { prepKit, usedFallback } = await generateInterviewPrepKit({
       profile: getLocalProfile().master_profile,
@@ -38,7 +42,7 @@ export async function POST(request: Request) {
       companyName: app.company_name,
       jobTitle: app.job_title,
     });
-    return NextResponse.json({ prepKit, usedFallback, unlocked: true });
+    return corsJson(request, { prepKit, usedFallback, unlocked: true });
   }
 
   const [{ data: profRow }, { data: appRow }] = await Promise.all([
@@ -56,7 +60,7 @@ export async function POST(request: Request) {
   ]);
 
   if (!appRow) {
-    return NextResponse.json({ error: 'Application not found' }, { status: 404 });
+    return corsJson(request, { error: 'Application not found' }, { status: 404 });
   }
 
   const application = appRow as ApplicationRecord;
@@ -66,7 +70,8 @@ export async function POST(request: Request) {
   );
 
   if (!hasAccess) {
-    return NextResponse.json(
+    return corsJson(
+      request,
       {
         locked: true,
         error:
@@ -77,7 +82,7 @@ export async function POST(request: Request) {
   }
 
   if (application.interview_prep) {
-    return NextResponse.json({
+    return corsJson(request, {
       prepKit: application.interview_prep,
       cached: true,
       unlocked: true,
@@ -85,7 +90,7 @@ export async function POST(request: Request) {
   }
 
   const { prepKit, usedFallback } = await generateInterviewPrepKit({
-    profile: ((profRow?.master_profile as MasterProfile) || EMPTY_MASTER_PROFILE),
+    profile: (profRow?.master_profile as MasterProfile) || EMPTY_MASTER_PROFILE,
     tailored: application.tailored_resume,
     companyName: application.company_name,
     jobTitle: application.job_title,
@@ -97,5 +102,5 @@ export async function POST(request: Request) {
     .eq('id', appId)
     .eq('user_id', auth.userId);
 
-  return NextResponse.json({ prepKit, usedFallback, unlocked: true });
+  return corsJson(request, { prepKit, usedFallback, unlocked: true });
 }

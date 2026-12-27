@@ -1,25 +1,29 @@
-import { NextResponse } from 'next/server';
 import { EMPTY_MASTER_PROFILE, type MasterProfile } from '@fresher-ats/shared';
+import { corsJson, corsPreflight } from '@/lib/cors';
 import { resolveAuthContext } from '@/lib/supabase-server';
 import { getLocalProfile } from '@/lib/local-store';
 import { draftGroundedAnswer } from '@/lib/llm';
 
+export async function OPTIONS(request: Request) {
+  return corsPreflight(request);
+}
+
 export async function POST(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
   let body: { question?: string; jdText?: string; companyName?: string };
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    return corsJson(request, { error: 'Invalid JSON body' }, { status: 400 });
   }
 
   const question = body.question?.trim() ?? '';
   if (!question) {
-    return NextResponse.json({ error: 'Question is required' }, { status: 400 });
+    return corsJson(request, { error: 'Question is required' }, { status: 400 });
   }
 
   let profile: MasterProfile = EMPTY_MASTER_PROFILE;
@@ -41,5 +45,5 @@ export async function POST(request: Request) {
     companyName: body.companyName,
   });
 
-  return NextResponse.json({ answer, usedFallback });
+  return corsJson(request, { answer, usedFallback });
 }

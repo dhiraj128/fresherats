@@ -1,4 +1,3 @@
-import { NextResponse } from 'next/server';
 import {
   EMPTY_MASTER_PROFILE,
   isPaidPlan,
@@ -6,6 +5,7 @@ import {
   type MasterProfile,
   type PlanType,
 } from '@fresher-ats/shared';
+import { corsJson, corsPreflight } from '@/lib/cors';
 import { createSupabaseAdminClient, resolveAuthContext } from '@/lib/supabase-server';
 import {
   addLocalApplication,
@@ -16,10 +16,14 @@ import {
 import { SAMPLE_JOBS } from '@/lib/sample-data';
 import { tailorResumeWithZeroHallucination } from '@/lib/llm';
 
+export async function OPTIONS(request: Request) {
+  return corsPreflight(request);
+}
+
 export async function POST(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
   let body: {
@@ -34,7 +38,7 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+    return corsJson(request, { error: 'Invalid JSON body' }, { status: 400 });
   }
 
   let companyName = body.companyName?.trim() || 'Target Company';
@@ -72,13 +76,13 @@ export async function POST(request: Request) {
   }
 
   if (!jdText || jdText.length < 20) {
-    return NextResponse.json(
+    return corsJson(
+      request,
       { error: 'Job description text (minimum 20 characters) is required.' },
       { status: 400 }
     );
   }
 
-  // Enforce lifetime free_credits_remaining (default 3) OR active paid plan
   let profile: MasterProfile = EMPTY_MASTER_PROFILE;
   let plan: PlanType = 'free';
   let planExpiresAt: string | null = null;
@@ -93,7 +97,8 @@ export async function POST(request: Request) {
     paid = isPaidPlan(plan, planExpiresAt);
     creditsBefore = localProf.free_credits_remaining ?? 3;
     if (!paid && creditsBefore <= 0) {
-      return NextResponse.json(
+      return corsJson(
+        request,
         {
           error:
             'You have used all 3 lifetime free tailored resumes. Invite a friend (Give 3, Get 3) or upgrade to Apply Pass (₹149/mo) / Placement Season Pass (₹399).',
@@ -109,17 +114,18 @@ export async function POST(request: Request) {
       .eq('user_id', auth.userId)
       .maybeSingle();
 
-    plan = ((profRow?.plan as PlanType | undefined) ?? 'free');
+    plan = (profRow?.plan as PlanType | undefined) ?? 'free';
     planExpiresAt = (profRow?.plan_expires_at as string | null | undefined) ?? null;
     paid = isPaidPlan(plan, planExpiresAt);
     creditsBefore =
       typeof profRow?.free_credits_remaining === 'number'
         ? profRow.free_credits_remaining
         : 3;
-    profile = ((profRow?.master_profile as MasterProfile) || EMPTY_MASTER_PROFILE);
+    profile = (profRow?.master_profile as MasterProfile) || EMPTY_MASTER_PROFILE;
 
     if (!paid && creditsBefore <= 0) {
-      return NextResponse.json(
+      return corsJson(
+        request,
         {
           error:
             'You have used all 3 lifetime free tailored resumes. Invite a friend (Give 3, Get 3) or upgrade to Apply Pass (₹149/mo) / Placement Season Pass (₹399).',
@@ -138,7 +144,6 @@ export async function POST(request: Request) {
     extraSkills,
   });
 
-  // Save snapshot to applications + atomically decrement lifetime free credit
   let applicationId: string | null = null;
   let freeCreditsRemaining = creditsBefore;
 
@@ -191,7 +196,7 @@ export async function POST(request: Request) {
     applicationId = inserted?.id ?? null;
   }
 
-  return NextResponse.json({
+  return corsJson(request, {
     tailored,
     applicationId,
     freeCreditsRemaining: paid ? 999 : freeCreditsRemaining,

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Puzzle,
@@ -15,7 +15,9 @@ import {
   FolderOpen,
   Chrome,
   XCircle,
+  Loader2,
 } from 'lucide-react';
+import type { MasterProfile } from '@fresher-ats/shared';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/components/AuthProvider';
@@ -38,16 +40,91 @@ interface ChromeRuntimeLike {
 }
 
 export default function ExtensionConnectPage() {
-  const { user, signInWithGoogle, isConfigured } = useAuth();
+  const { user, loading: authLoading, signInWithGoogle, isConfigured } = useAuth();
   const [handshake, setHandshake] = useState<HandshakeState>('checking');
   const [statusDetail, setStatusDetail] = useState<string>(
     'Checking live handshake with the FresherATS Chrome Extension...'
   );
   const [extVersion, setExtVersion] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [autoSyncRequested, setAutoSyncRequested] = useState(false);
+  const autoSyncTriggered = useRef(false);
 
   const extensionId = (process.env.NEXT_PUBLIC_EXTENSION_ID ?? '').trim();
   const isValidIdFormat = /^[a-p]{32}$/.test(extensionId);
+
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('autosync') === '1') {
+      setAutoSyncRequested(true);
+    }
+  }, []);
+
+  const performSync = useCallback(async () => {
+    if (!user && isConfigured) {
+      await signInWithGoogle('/extension?autosync=1');
+      return;
+    }
+
+    const chromeApi = (window as unknown as { chrome?: ChromeRuntimeLike }).chrome;
+    if (!isValidIdFormat || !chromeApi?.runtime?.sendMessage) {
+      setHandshake('not_installed');
+      setStatusDetail(
+        !isValidIdFormat
+          ? 'NEXT_PUBLIC_EXTENSION_ID is missing or invalid (expected 32 lowercase letters a-p).'
+          : 'Chrome extension messaging API unavailable. Open this page in Google Chrome after loading the unpacked extension.'
+      );
+      return;
+    }
+
+    setSyncing(true);
+    try {
+      let masterProfile: MasterProfile | null = null;
+      try {
+        const res = await fetch('/api/profile', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          masterProfile = (data?.profile as MasterProfile) ?? null;
+        }
+      } catch {
+        // Proceed with session token sync even if profile fetch hiccups
+      }
+
+      chromeApi.runtime.sendMessage(
+        extensionId,
+        {
+          type: 'SYNC_SESSION',
+          session: {
+            apiBaseUrl: window.location.origin,
+            accessToken: user?.accessToken ?? null,
+            userId: user?.id ?? '',
+            userEmail: user?.email ?? '',
+            email: user?.email ?? '',
+            masterProfile,
+          },
+        },
+        (resp) => {
+          setSyncing(false);
+          const lastErr = chromeApi.runtime?.lastError?.message;
+          if (lastErr || !resp?.ok) {
+            setHandshake('not_installed');
+            setStatusDetail(
+              lastErr || 'Session sync rejected by extension. Check externally_connectable.'
+            );
+            return;
+          }
+          setHandshake('connected_synced');
+          setStatusDetail(
+            `Connected & Synced! Session + Master Profile pushed cleanly to chrome.storage.local (${new Date().toLocaleTimeString()}). You can now return to your job tab.`
+          );
+        }
+      );
+    } catch (err) {
+      setSyncing(false);
+      setHandshake('not_installed');
+      setStatusDetail(err instanceof Error ? err.message : 'Sync failed.');
+    }
+  }, [extensionId, isValidIdFormat, isConfigured, signInWithGoogle, user]);
 
   const runPing = useCallback(() => {
     if (!isValidIdFormat) {
@@ -96,23 +173,32 @@ export default function ExtensionConnectPage() {
           return;
         }
 
-        setExtVersion(typeof resp.version === 'string' ? resp.version : '1.1.0');
+        setExtVersion(typeof resp.version === 'string' ? resp.version : '1.2.0');
         if (!user && isConfigured) {
           setHandshake('installed_signed_out');
           setStatusDetail(
-            `Extension v${resp.version ?? '1.1.0'} detected via live PONG. Sign in with Google to sync your session.`
+            `Extension v${resp.version ?? '1.2.0'} detected via live PONG. Sign in with Google to sync your session & Master Profile.`
           );
-        } else if (resp.hasSession) {
+          return;
+        }
+
+        if (autoSyncRequested && !autoSyncTriggered.current) {
+          autoSyncTriggered.current = true;
+          void performSync();
+          return;
+        }
+
+        if (resp.hasSession && resp.hasProfile) {
           setHandshake('connected_synced');
           setStatusDetail(
-            `Connected & Synced with Extension v${resp.version ?? '1.1.0'} (${String(
+            `Connected & Synced with Extension v${resp.version ?? '1.2.0'} (${String(
               resp.userEmail || user?.email || 'active session'
             )}).`
           );
         } else {
           setHandshake('installed_signed_out');
           setStatusDetail(
-            `Extension v${resp.version ?? '1.1.0'} detected via live PONG. Click "Sync Session to Extension" below to pair.`
+            `Extension v${resp.version ?? '1.2.0'} detected via live PONG. Click "Sync Session & Profile" below to pair.`
           );
         }
       });
@@ -126,53 +212,19 @@ export default function ExtensionConnectPage() {
           : 'Not Installed / ID Mismatch.'
       );
     }
-  }, [extensionId, isValidIdFormat, isConfigured, user]);
+  }, [
+    extensionId,
+    isValidIdFormat,
+    isConfigured,
+    user,
+    autoSyncRequested,
+    performSync,
+  ]);
 
   useEffect(() => {
+    if (authLoading) return;
     runPing();
-  }, [runPing]);
-
-  const handleSyncSession = () => {
-    if (!user && isConfigured) {
-      void signInWithGoogle();
-      return;
-    }
-
-    const chromeApi = (window as unknown as { chrome?: ChromeRuntimeLike }).chrome;
-    if (!isValidIdFormat || !chromeApi?.runtime?.sendMessage) {
-      runPing();
-      return;
-    }
-
-    setSyncing(true);
-    chromeApi.runtime.sendMessage(
-      extensionId,
-      {
-        type: 'SYNC_SESSION',
-        session: {
-          accessToken: user?.accessToken ?? null,
-          userId: user?.id ?? '',
-          email: user?.email ?? '',
-          apiBaseUrl: window.location.origin,
-        },
-      },
-      (resp) => {
-        setSyncing(false);
-        const lastErr = chromeApi.runtime?.lastError?.message;
-        if (lastErr || !resp?.ok) {
-          setHandshake('not_installed');
-          setStatusDetail(
-            lastErr || 'Session sync rejected by extension. Check externally_connectable.'
-          );
-          return;
-        }
-        setHandshake('connected_synced');
-        setStatusDetail(
-          `Connected & Synced! Session pushed securely to chrome.storage.local (${new Date().toLocaleTimeString()}).`
-        );
-      }
-    );
-  };
+  }, [authLoading, runPing]);
 
   return (
     <div className="relative z-10 mx-auto max-w-5xl px-4 pb-20 pt-10 sm:px-6">
@@ -194,7 +246,7 @@ export default function ExtensionConnectPage() {
               </>
             ) : handshake === 'installed_signed_out' ? (
               <>
-                <AlertCircle className="h-3 w-3" /> Installed — Sign in required
+                <AlertCircle className="h-3 w-3" /> Installed — Sync Required
               </>
             ) : handshake === 'checking' ? (
               <>
@@ -208,14 +260,14 @@ export default function ExtensionConnectPage() {
           </Badge>
 
           <h1 className="font-heading text-3xl font-bold text-[#F8FAFC]">
-            FresherATS Chrome Side Panel
+            FresherATS 1-Click Co-Pilot
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[#94A3B8]">
-            A docked dark-glass assistant on Greenhouse, Lever, Ashby, SmartRecruiters,
-            Workable, Recruitee, and Workday job pages. Scan skills client-side, compile
-            1-page vector PDFs, auto-attach via{' '}
-            <span className="font-mono text-[#22D3EE]">DataTransfer</span>, and autofill
-            with India defaults.
+            One unified dark-glass Chrome Side Panel for Greenhouse, Lever, Ashby,
+            SmartRecruiters, Workable, Recruitee, and Workday. Auto-scans skills across
+            multi-step portals, builds a 1-page vector ATS PDF, attaches via{' '}
+            <span className="font-mono text-[#22D3EE]">DataTransfer</span>, and autofills
+            with India defaults in a single click.
           </p>
         </div>
 
@@ -229,17 +281,21 @@ export default function ExtensionConnectPage() {
           <Button
             variant="outline"
             size="lg"
-            onClick={handshake === 'not_installed' ? runPing : handleSyncSession}
+            onClick={handshake === 'not_installed' ? runPing : () => void performSync()}
             disabled={syncing}
           >
-            <Link2 className="h-4 w-4 text-[#22D3EE]" />
+            {syncing ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[#22D3EE]" />
+            ) : (
+              <Link2 className="h-4 w-4 text-[#22D3EE]" />
+            )}
             {handshake === 'not_installed'
               ? 'Re-check Connection'
               : !user && isConfigured
-                ? 'Sign in to Sync'
+                ? 'Sign in to Auto-Sync'
                 : syncing
                   ? 'Syncing...'
-                  : 'Sync Session to Extension'}
+                  : 'Sync Session & Profile'}
           </Button>
         </div>
       </div>
@@ -267,7 +323,7 @@ export default function ExtensionConnectPage() {
         </button>
       </div>
 
-      {/* Visual 3-Step Install Guide (Unzip -> chrome://extensions -> Load Unpacked) */}
+      {/* Visual 3-Step Install Guide */}
       <div className="mb-10 grid grid-cols-1 gap-4 md:grid-cols-3">
         {[
           {
@@ -285,8 +341,8 @@ export default function ExtensionConnectPage() {
           {
             step: '03',
             icon: <Puzzle className="h-5 w-5 text-[#34D399]" />,
-            title: 'Pair & Open Side Panel',
-            desc: 'Copy your Extension ID (32 letters a–p), click "Re-check Connection", sync your Google session, and launch on any of the 7 ATS boards.',
+            title: 'Auto-Sync & 1-Click Apply',
+            desc: 'Click "Sync Session & Profile" (or "Connect & Sync Profile" inside the side panel) and hit 1-Click Tailor & Autofill on any ATS job.',
           },
         ].map((item) => (
           <div key={item.step} className="glass-card rounded-xl p-5">
@@ -308,29 +364,28 @@ export default function ExtensionConnectPage() {
       <div className="glass-surface grid grid-cols-1 gap-6 rounded-xl p-6 md:grid-cols-2">
         <div className="space-y-3">
           <h3 className="font-heading text-base font-semibold text-[#F8FAFC]">
-            Built-in Extension Tabs
+            Unified 1-Click Side Panel (Zero Tabs)
           </h3>
           <ul className="space-y-2.5 text-xs text-[#94A3B8]">
             <li className="flex items-start gap-2">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#34D399]" />
               <span>
-                <strong className="text-[#F8FAFC]">Scan &amp; Match:</strong> Free client-side
-                keyword matching straight from the active DOM JD.
+                <strong className="text-[#F8FAFC]">Auto-Scan &amp; Multi-Step Memory:</strong>{' '}
+                Caches Workday &amp; ATS job descriptions across Sign-In gates automatically.
               </span>
             </li>
             <li className="flex items-start gap-2">
               <FileDown className="mt-0.5 h-4 w-4 shrink-0 text-[#22D3EE]" />
               <span>
-                <strong className="text-[#F8FAFC]">ATS PDF:</strong> Shared{' '}
-                <code className="font-mono text-[#A78BFA]">AtsResumePdf</code> compiles a
-                selectable PDF Blob and attaches via DataTransfer API.
+                <strong className="text-[#F8FAFC]">1-Click Tailor, Attach &amp; Autofill:</strong>{' '}
+                Compiles a 1-page vector PDF, attaches via DataTransfer, fills fields, and saves to your Vault.
               </span>
             </li>
             <li className="flex items-start gap-2">
               <Wand2 className="mt-0.5 h-4 w-4 shrink-0 text-[#A78BFA]" />
               <span>
-                <strong className="text-[#F8FAFC]">Autofill &amp; Q&amp;A:</strong> Adapters
-                for all 7 ATS platforms plus 1-click Download Tailored PDF fallback.
+                <strong className="text-[#F8FAFC]">Grounded Open Questions:</strong> Detects
+                custom textareas and drafts + inserts honest 3–4 sentence answers in 1 click.
               </span>
             </li>
           </ul>
