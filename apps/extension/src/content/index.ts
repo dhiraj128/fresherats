@@ -2,11 +2,15 @@ import { extractKeywordsFromText, type MasterProfile } from '@fresher-ats/shared
 import {
   type AtsAdapter,
   type ScannedJobInfo,
+  auditVisibleFormFields,
+  consumeAutofillLog,
   detectAuthGate,
   detectFormCapabilities,
   fillMatchingInputs,
   findOpenTextareas,
+  focusAndHighlightFieldById,
   insertAnswerIntoTextarea,
+  resetAutofillLog,
 } from './adapters/generic';
 import { greenhouseAdapter } from './adapters/greenhouse';
 import { leverAdapter } from './adapters/lever';
@@ -194,8 +198,31 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message?.type === 'AUTOFILL_FIELDS') {
     const profile = message.profile as MasterProfile;
+    resetAutofillLog();
     const filledCount = adapter.autofill(profile);
-    sendResponse({ ok: true, adapter: adapter.name, filledCount });
+    const filledFields = consumeAutofillLog();
+    const audit = auditVisibleFormFields(
+      Boolean(message.resumeAttached),
+      typeof message.resumeNote === 'string' ? message.resumeNote : '',
+      filledFields
+    );
+    sendResponse({ ok: true, adapter: adapter.name, filledCount, filledFields, audit });
+    return false;
+  }
+
+  if (message?.type === 'AUDIT_FORM') {
+    const audit = auditVisibleFormFields(
+      Boolean(message.resumeAttached),
+      typeof message.resumeNote === 'string' ? message.resumeNote : '',
+      []
+    );
+    sendResponse({ ok: true, adapter: adapter.name, audit });
+    return false;
+  }
+
+  if (message?.type === 'FOCUS_FIELD') {
+    const focused = focusAndHighlightFieldById(String(message.fieldId || ''));
+    sendResponse({ ok: focused });
     return false;
   }
 
@@ -210,8 +237,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message?.type === 'INSERT_ANSWER') {
     const inserted = adapter.insertAnswer(
-      message.question as string,
-      message.answer as string
+      String(message.question || ''),
+      String(message.answer || ''),
+      typeof message.fieldId === 'string' ? message.fieldId : undefined
     );
     sendResponse({ ok: inserted });
     return false;

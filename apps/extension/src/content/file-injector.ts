@@ -40,6 +40,25 @@ export function attachPdfBytesToFileInput(
     resumeInput.dispatchEvent(new Event('input', { bubbles: true }));
     resumeInput.dispatchEvent(new Event('change', { bubbles: true }));
 
+    // Briefly highlight the resume dropzone container / input so the user sees it attach
+    const visualTarget =
+      (resumeInput.closest('[data-automation-id="file-upload-drop-zone"], .dropzone, .field, label') as HTMLElement | null) ??
+      resumeInput;
+    const prevOutline = visualTarget.style.outline;
+    const prevOffset = visualTarget.style.outlineOffset;
+    const prevShadow = visualTarget.style.boxShadow;
+    const prevTransition = visualTarget.style.transition;
+    visualTarget.style.transition = 'outline-color 200ms ease, box-shadow 200ms ease';
+    visualTarget.style.outline = '2px solid rgba(52, 211, 153, 0.9)';
+    visualTarget.style.outlineOffset = '3px';
+    visualTarget.style.boxShadow = '0 0 0 4px rgba(52, 211, 153, 0.22)';
+    window.setTimeout(() => {
+      visualTarget.style.outline = prevOutline;
+      visualTarget.style.outlineOffset = prevOffset;
+      visualTarget.style.boxShadow = prevShadow;
+      visualTarget.style.transition = prevTransition;
+    }, 900);
+
     return {
       attached: true,
       inputCount: candidates.length,

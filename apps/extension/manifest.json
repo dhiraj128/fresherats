@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FresherATS Co-Pilot",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Unified 1-Click ATS Co-Pilot: auto-scan skills, generate 1-page vector ATS PDF, auto-attach, and autofill across 7 direct-company ATS portals.",
   "permissions": [
     "sidePanel",
