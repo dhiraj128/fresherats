@@ -11,6 +11,7 @@ import {
   addLocalApplication,
   decrementLocalFreeCredit,
   getLocalProfile,
+  incrementLocalFreeCredit,
   recordLocalUsage,
 } from '@/lib/local-store';
 import { SAMPLE_JOBS } from '@/lib/sample-data';
@@ -86,8 +87,12 @@ export async function POST(request: Request) {
   let profile: MasterProfile = EMPTY_MASTER_PROFILE;
   let plan: PlanType = 'free';
   let planExpiresAt: string | null = null;
-  let creditsBefore = 3;
   let paid = false;
+  let reservedCredit = false;
+  let freeCreditsRemaining = 3;
+
+  const QUOTA_MSG =
+    'You have used all 3 lifetime free tailored resumes. Invite a friend (Give 3, Get 3) or upgrade to Apply Pass (₹149/mo) / Placement Season Pass (₹399).';
 
   if (auth.mode === 'local' || !auth.supabase) {
     const localProf = getLocalProfile();
@@ -95,17 +100,13 @@ export async function POST(request: Request) {
     plan = localProf.plan;
     planExpiresAt = localProf.plan_expires_at;
     paid = isPaidPlan(plan, planExpiresAt);
-    creditsBefore = localProf.free_credits_remaining ?? 3;
-    if (!paid && creditsBefore <= 0) {
-      return corsJson(
-        request,
-        {
-          error:
-            'You have used all 3 lifetime free tailored resumes. Invite a friend (Give 3, Get 3) or upgrade to Apply Pass (₹149/mo) / Placement Season Pass (₹399).',
-          quotaExceeded: true,
-        },
-        { status: 429 }
-      );
+    freeCreditsRemaining = localProf.free_credits_remaining ?? 3;
+    if (!paid) {
+      if (freeCreditsRemaining <= 0) {
+        return corsJson(request, { error: QUOTA_MSG, quotaExceeded: true }, { status: 429 });
+      }
+      freeCreditsRemaining = decrementLocalFreeCredit();
+      reservedCredit = true;
     }
   } else {
     const { data: profRow } = await auth.supabase
@@ -117,35 +118,67 @@ export async function POST(request: Request) {
     plan = (profRow?.plan as PlanType | undefined) ?? 'free';
     planExpiresAt = (profRow?.plan_expires_at as string | null | undefined) ?? null;
     paid = isPaidPlan(plan, planExpiresAt);
-    creditsBefore =
-      typeof profRow?.free_credits_remaining === 'number'
-        ? profRow.free_credits_remaining
-        : 3;
     profile = (profRow?.master_profile as MasterProfile) || EMPTY_MASTER_PROFILE;
 
-    if (!paid && creditsBefore <= 0) {
-      return corsJson(
-        request,
-        {
-          error:
-            'You have used all 3 lifetime free tailored resumes. Invite a friend (Give 3, Get 3) or upgrade to Apply Pass (₹149/mo) / Placement Season Pass (₹399).',
-          quotaExceeded: true,
-        },
-        { status: 429 }
+    // Atomic credit reservation BEFORE calling Gemini to prevent concurrent free-quota bypass
+    if (!paid) {
+      const admin = createSupabaseAdminClient() ?? auth.supabase;
+      const { data: decremented, error: decErr } = await admin.rpc(
+        'decrement_free_credit',
+        { p_user_id: auth.userId }
       );
+      if (decErr) {
+        return corsJson(request, { error: decErr.message }, { status: 500 });
+      }
+      if (typeof decremented !== 'number') {
+        return corsJson(request, { error: QUOTA_MSG, quotaExceeded: true }, { status: 429 });
+      }
+      freeCreditsRemaining = decremented;
+      reservedCredit = true;
     }
   }
 
-  const { tailored, usedFallback } = await tailorResumeWithZeroHallucination({
-    profile,
-    jdText,
-    companyName,
-    jobTitle,
-    extraSkills,
-  });
+  let tailoredResult: Awaited<ReturnType<typeof tailorResumeWithZeroHallucination>>;
+  try {
+    tailoredResult = await tailorResumeWithZeroHallucination({
+      profile,
+      jdText,
+      companyName,
+      jobTitle,
+      extraSkills,
+    });
+  } catch (err) {
+    // Refund reserved credit if tailoring throws
+    if (reservedCredit) {
+      if (auth.mode === 'local' || !auth.supabase) {
+        incrementLocalFreeCredit();
+      } else {
+        const admin = createSupabaseAdminClient() ?? auth.supabase;
+        const { data: cur } = await admin
+          .from('profiles')
+          .select('free_credits_remaining')
+          .eq('user_id', auth.userId)
+          .maybeSingle();
+        const curVal =
+          typeof cur?.free_credits_remaining === 'number' ? cur.free_credits_remaining : 0;
+        await admin
+          .from('profiles')
+          .update({
+            free_credits_remaining: curVal + 1,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', auth.userId);
+      }
+    }
+    return corsJson(
+      request,
+      { error: err instanceof Error ? err.message : 'Resume tailoring failed.' },
+      { status: 500 }
+    );
+  }
 
+  const { tailored, usedFallback } = tailoredResult;
   let applicationId: string | null = null;
-  let freeCreditsRemaining = creditsBefore;
 
   if (auth.mode === 'local' || !auth.supabase) {
     const saved = addLocalApplication({
@@ -155,9 +188,6 @@ export async function POST(request: Request) {
       applyUrl,
       tailored,
     });
-    if (!paid) {
-      freeCreditsRemaining = decrementLocalFreeCredit();
-    }
     recordLocalUsage('tailor', jobId);
     applicationId = saved.id;
   } else {
@@ -177,16 +207,6 @@ export async function POST(request: Request) {
       })
       .select('id')
       .single();
-
-    if (!paid) {
-      const admin = createSupabaseAdminClient() ?? auth.supabase;
-      const { data: decremented } = await admin.rpc('decrement_free_credit', {
-        p_user_id: auth.userId,
-      });
-      if (typeof decremented === 'number') {
-        freeCreditsRemaining = decremented;
-      }
-    }
 
     await auth.supabase.from('usage_logs').insert({
       user_id: auth.userId,

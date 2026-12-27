@@ -92,6 +92,18 @@ export function decrementLocalFreeCredit(): number {
   return next;
 }
 
+export function incrementLocalFreeCredit(): number {
+  const state = readState();
+  const next = (state.profile.free_credits_remaining ?? 0) + 1;
+  state.profile.free_credits_remaining = next;
+  writeState(state);
+  return next;
+}
+
+export function countLocalUsage(action: string): number {
+  return readState().usageLogs.filter((u) => u.action === action).length;
+}
+
 export function listLocalApplications(): ApplicationRecord[] {
   return readState().applications.sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()

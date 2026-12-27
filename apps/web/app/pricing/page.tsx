@@ -236,7 +236,11 @@ export default function PricingPage() {
                     ) : null}
                     {isCurrent
                       ? 'Active Plan'
-                      : `Get ${plan.name.split(' ')[0]} — ₹${plan.priceInr}`}
+                      : plan.id === 'apply_pass'
+                        ? 'Get Apply Pass — ₹149'
+                        : plan.id === 'placement_season'
+                          ? 'Get Season Pass — ₹399'
+                          : 'Get Placement Complete — ₹599'}
                   </Button>
                 )}
               </div>

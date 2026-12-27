@@ -625,7 +625,7 @@ export function evaluateAtsReadiness(params: {
       : roleTokens.some((tok) => targetLower.includes(tok));
 
   const summaryChars = plan.summary.length;
-  const summaryOptimal = summaryChars >= 240 && summaryChars <= 360;
+  const summaryOptimal = summaryChars >= 260 && summaryChars <= 380;
 
   const scored = jdText.trim()
     ? scoreTailoredAgainstJd(
@@ -674,12 +674,12 @@ export function evaluateAtsReadiness(params: {
     },
     {
       id: 'summary_length',
-      label: 'Summary Length (260–350 chars)',
+      label: 'Summary Length (260–380 chars)',
       status: summaryOptimal ? 'pass' : 'warn',
       detail: summaryOptimal
         ? 'Strong 3-line role-tailored executive summary.'
-        : summaryChars < 240
-          ? `Too brief (${summaryChars} chars) — expand to 260–350 chars for 3 crisp lines.`
+        : summaryChars < 260
+          ? `Too brief (${summaryChars} chars) — expand to 260–380 chars for 3 crisp lines.`
           : `Slightly long (${summaryChars} chars) — trim gently to stay near 3 lines.`,
       metric: `${summaryChars} chars`,
     },

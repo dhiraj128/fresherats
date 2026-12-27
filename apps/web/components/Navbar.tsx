@@ -13,6 +13,7 @@ const NAV_LINKS = [
   { href: '/', label: 'Jobs' },
   { href: '/tailor/custom', label: 'Resume Studio' },
   { href: '/applications', label: 'Applications' },
+  { href: '/prep', label: 'Interview Prep' },
   { href: '/pricing', label: 'Pricing' },
   { href: '/extension', label: 'Extension' },
 ];

@@ -96,13 +96,18 @@ export const AtsResumePdf: React.FC<AtsResumePdfProps> = ({
       letterSpacing: 0.2,
     },
     contactBar: {
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: 1.5,
+      lineHeight: 1.25,
+      fontSize: Math.max(8, plan.fontSize - 0.8),
+      color: '#374151',
+    },
+    contactRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
       alignItems: 'center',
-      lineHeight: 1.25,
-      fontSize: Math.max(8, plan.fontSize - 0.9),
-      color: '#374151',
     },
     contactLink: {
       color: '#1E3A8A',
@@ -206,41 +211,44 @@ export const AtsResumePdf: React.FC<AtsResumePdfProps> = ({
       color: '#000000',
     },
     projectLink: {
-      fontSize: Math.max(8, plan.fontSize - 0.8),
+      fontSize: Math.max(8, plan.fontSize - 0.7),
       color: '#1E3A8A',
       textDecoration: 'none',
       flexShrink: 0,
+      paddingLeft: 10,
     },
   });
 
-  // Single-line contact segments separated by ` | `
-  const contactItems: Array<{ label: string; href?: string }> = [];
-  if (basics.phone?.trim()) contactItems.push({ label: basics.phone.trim() });
+  // Two balanced contact rows — never leaves a dangling trailing `|` on wrap
+  const contactPrimary: Array<{ label: string; href?: string }> = [];
+  if (basics.phone?.trim()) contactPrimary.push({ label: basics.phone.trim() });
   if (basics.email?.trim()) {
-    contactItems.push({
+    contactPrimary.push({
       label: basics.email.trim(),
       href: `mailto:${basics.email.trim()}`,
     });
   }
+  if (basics.location?.trim()) contactPrimary.push({ label: basics.location.trim() });
+
+  const contactLinks: Array<{ label: string; href?: string }> = [];
   if (basics.linkedin?.trim()) {
-    contactItems.push({
+    contactLinks.push({
       label: cleanDisplayUrl(basics.linkedin),
       href: normalizeHref(basics.linkedin),
     });
   }
   if (basics.github?.trim()) {
-    contactItems.push({
+    contactLinks.push({
       label: cleanDisplayUrl(basics.github),
       href: normalizeHref(basics.github),
     });
   }
   if (basics.portfolio?.trim()) {
-    contactItems.push({
+    contactLinks.push({
       label: cleanDisplayUrl(basics.portfolio),
       href: normalizeHref(basics.portfolio),
     });
   }
-  if (basics.location?.trim()) contactItems.push({ label: basics.location.trim() });
 
   const langs = (tailored.prioritizedSkills?.languages || []).filter(Boolean);
   const frameworks = (tailored.prioritizedSkills?.frameworks || []).filter(Boolean);
@@ -260,18 +268,38 @@ export const AtsResumePdf: React.FC<AtsResumePdfProps> = ({
           <Text style={styles.name}>{basics.fullName || 'Your Name'}</Text>
           <Text style={styles.roleSubtitle}>{resolvedRole}</Text>
           <View style={styles.contactBar}>
-            {contactItems.map((item, idx) => (
-              <React.Fragment key={`contact-${idx}`}>
-                {idx > 0 ? <Text style={styles.contactSep}>|</Text> : null}
-                {item.href ? (
-                  <Link src={item.href} style={styles.contactLink}>
-                    {item.label}
-                  </Link>
-                ) : (
-                  <Text>{item.label}</Text>
-                )}
-              </React.Fragment>
-            ))}
+            {contactPrimary.length > 0 ? (
+              <View style={styles.contactRow}>
+                {contactPrimary.map((item, idx) => (
+                  <React.Fragment key={`cp-${idx}`}>
+                    {idx > 0 ? <Text style={styles.contactSep}>|</Text> : null}
+                    {item.href ? (
+                      <Link src={item.href} style={styles.contactLink}>
+                        {item.label}
+                      </Link>
+                    ) : (
+                      <Text>{item.label}</Text>
+                    )}
+                  </React.Fragment>
+                ))}
+              </View>
+            ) : null}
+            {contactLinks.length > 0 ? (
+              <View style={styles.contactRow}>
+                {contactLinks.map((item, idx) => (
+                  <React.Fragment key={`cl-${idx}`}>
+                    {idx > 0 ? <Text style={styles.contactSep}>|</Text> : null}
+                    {item.href ? (
+                      <Link src={item.href} style={styles.contactLink}>
+                        {item.label}
+                      </Link>
+                    ) : (
+                      <Text>{item.label}</Text>
+                    )}
+                  </React.Fragment>
+                ))}
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -352,7 +380,7 @@ export const AtsResumePdf: React.FC<AtsResumePdfProps> = ({
                   </Text>
                   {proj.link ? (
                     <Link src={normalizeHref(proj.link)} style={styles.projectLink}>
-                      {cleanDisplayUrl(proj.link)}
+                      {/github\.com/i.test(proj.link) ? 'GitHub' : 'Live Link'}
                     </Link>
                   ) : null}
                 </View>
