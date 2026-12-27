@@ -214,7 +214,9 @@ def sync(
                 eligible_loc, is_remote = matches_india_or_remote(job["location"])
                 if not eligible_loc:
                     continue
-                if not is_entry_level_title(job["title"]):
+                if not is_entry_level_title(job["title"], job.get("jd_text") or ""):
+                    continue
+                if classify_role_category(job["title"], job.get("jd_text") or "") is None:
                     continue
                 apply_url = job["apply_url"]
                 if not apply_url or apply_url in seen_urls:
@@ -247,6 +249,8 @@ def sync(
                     is_true_fresher = bool(analysis["is_true_fresher"])
                     trap_reason = analysis["trap_reason"]
 
+                if not category:
+                    continue
                 if not is_true_fresher:
                     stats[ats]["traps"] += 1
 
