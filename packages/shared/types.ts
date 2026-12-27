@@ -148,15 +148,20 @@ export const ATS_DISPLAY_META: Record<
   },
 };
 
-export type RoleCategory =
-  | 'Software Engineering'
-  | 'Frontend'
-  | 'Backend'
-  | 'Full Stack'
-  | 'Data & AI'
-  | 'DevOps & Cloud'
-  | 'QA & Testing'
-  | 'Product & Design';
+export const ROLE_CATEGORIES = [
+  'Software Engineering',
+  'Data & Analytics',
+  'AI & ML',
+  'Product & Design',
+  'DevOps & Cloud',
+  'Sales & Business',
+  'Marketing & Growth',
+  'Finance & Legal',
+  'HR & Operations',
+  'General Fresher',
+] as const;
+
+export type RoleCategory = (typeof ROLE_CATEGORIES)[number];
 
 /**
  * Lightweight list projection (excludes jd_text to protect Supabase free 5 GB egress).
@@ -288,7 +293,30 @@ export function canAccessInterviewPrep(plan?: string | null, expiresAt?: string 
   return plan === 'placement_complete';
 }
 
+export interface InterviewQuestionItem {
+  question: string;
+  difficulty?: 'Core' | 'Tricky' | 'Scenario';
+  whatInterviewerTests: string;
+  modelAnswer: string;
+}
+
+export interface InterviewIntroPitch {
+  hook: string;
+  realResumeProof: string;
+  whyThisRole: string;
+  spokenScript: string;
+  deliveryTips: string[];
+}
+
 export interface InterviewPrepKit {
+  // Structured v2 Indian Fresher Interviewer Playbook fields
+  introPitch?: InterviewIntroPitch;
+  projectGrill?: InterviewQuestionItem[];
+  roleScenarioQuestions?: InterviewQuestionItem[];
+  hrBehavioral?: InterviewQuestionItem[];
+  questionsToAsk?: string[];
+  roleCategory?: string;
+  // Backward-compatible v1 fields
   projectGrillQuestions: Array<{ question: string; howToAnswer: string }>;
   missingSkillDefense: Array<{ skill: string; defenseScript: string }>;
   sixtySecondPitch: string;

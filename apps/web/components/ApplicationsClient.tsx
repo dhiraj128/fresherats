@@ -11,10 +11,6 @@ import {
   ExternalLink,
   Loader2,
   Sparkles,
-  X,
-  Lock,
-  Copy,
-  Check,
 } from 'lucide-react';
 import type {
   ApplicationRecord,
@@ -27,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatRelativeTime } from '@/lib/utils';
 import { useAuth } from '@/components/AuthProvider';
+import { PrepKitDrawer } from '@/components/PrepKitDrawer';
 
 const STATUS_OPTIONS: Array<{ value: ApplicationStatus; label: string }> = [
   { value: 'saved', label: 'Saved' },
@@ -47,7 +44,6 @@ export function ApplicationsClient() {
   const [prepKit, setPrepKit] = useState<InterviewPrepKit | null>(null);
   const [prepLoading, setPrepLoading] = useState(false);
   const [prepLockedMsg, setPrepLockedMsg] = useState<string | null>(null);
-  const [copiedDm, setCopiedDm] = useState(false);
 
   useEffect(() => {
     if (authLoading) return;
@@ -98,7 +94,7 @@ export function ApplicationsClient() {
     setPrepApp(app);
     setPrepKit(app.interview_prep ?? null);
     setPrepLockedMsg(null);
-    if (app.interview_prep) return;
+    if (app.interview_prep?.roleScenarioQuestions?.length) return;
 
     setPrepLoading(true);
     try {
@@ -302,115 +298,21 @@ export function ApplicationsClient() {
 
       {/* Role Interview Prep Kit Drawer */}
       {prepApp ? (
-        <div
-          className="fixed inset-0 z-[70] flex items-end justify-end bg-black/75 backdrop-blur-sm sm:items-stretch"
-          onClick={() => setPrepApp(null)}
-        >
-          <div
-            className="glass-surface flex h-[90vh] w-full max-w-xl flex-col border-l border-[rgba(99,102,241,0.35)] sm:h-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between border-b border-[rgba(255,255,255,0.09)] p-5">
-              <div>
-                <Badge variant="cyan" className="mb-1.5">
-                  Role Interview Prep Kit
-                </Badge>
-                <h2 className="font-heading text-base font-bold text-[#F8FAFC]">
-                  {prepApp.job_title}
-                </h2>
-                <p className="text-xs text-[#94A3B8]">{prepApp.company_name}</p>
-              </div>
-              <Button variant="ghost" size="icon" onClick={() => setPrepApp(null)}>
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <div className="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
-              {prepLoading ? (
-                <div className="flex items-center gap-2 py-12 text-[#94A3B8]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#6366F1]" />
-                  Generating JD-specific Project Grill Questions &amp; Defense...
-                </div>
-              ) : prepLockedMsg ? (
-                <div className="glass-card space-y-3 rounded-xl border border-[rgba(34,211,238,0.35)] p-5 text-center">
-                  <Lock className="mx-auto h-7 w-7 text-[#22D3EE]" />
-                  <h3 className="font-heading text-sm font-bold text-[#F8FAFC]">
-                    Unlock with Placement Complete (₹599)
-                  </h3>
-                  <p className="text-[#94A3B8]">{prepLockedMsg}</p>
-                  <Button asChild variant="gradient" size="sm">
-                    <Link href="/pricing">Upgrade to Placement Complete →</Link>
-                  </Button>
-                </div>
-              ) : prepKit ? (
-                <>
-                  <div className="glass-card space-y-2 rounded-xl p-4">
-                    <h3 className="font-heading text-sm font-semibold text-[#F8FAFC]">
-                      60-Second Intro Pitch
-                    </h3>
-                    <p className="leading-relaxed text-[#CBD5E1]">{prepKit.sixtySecondPitch}</p>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <h3 className="font-heading text-sm font-semibold text-[#A78BFA]">
-                      Project Grill Questions
-                    </h3>
-                    {prepKit.projectGrillQuestions.map((item, idx) => (
-                      <div key={idx} className="glass-card space-y-1.5 rounded-xl p-3.5">
-                        <p className="font-semibold text-[#F8FAFC]">{item.question}</p>
-                        <p className="leading-relaxed text-[#94A3B8]">{item.howToAnswer}</p>
-                      </div>
-                    ))}
-                  </div>
-
-                  {prepKit.missingSkillDefense.length > 0 ? (
-                    <div className="space-y-2.5">
-                      <h3 className="font-heading text-sm font-semibold text-[#FBBF24]">
-                        Missing-Skill Interview Defense
-                      </h3>
-                      {prepKit.missingSkillDefense.map((item, idx) => (
-                        <div key={idx} className="glass-card space-y-1 rounded-xl p-3.5">
-                          <Badge variant="trap" className="font-mono text-[10px]">
-                            {item.skill}
-                          </Badge>
-                          <p className="mt-1 leading-relaxed text-[#CBD5E1]">
-                            {item.defenseScript}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <div className="glass-card space-y-2 rounded-xl p-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-heading text-sm font-semibold text-[#34D399]">
-                        Referral DM / Cold Email
-                      </h3>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 text-[11px]"
-                        onClick={async () => {
-                          await navigator.clipboard.writeText(prepKit.referralDm);
-                          setCopiedDm(true);
-                          setTimeout(() => setCopiedDm(false), 1800);
-                        }}
-                      >
-                        {copiedDm ? (
-                          <Check className="h-3.5 w-3.5 text-[#34D399]" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        {copiedDm ? 'Copied!' : 'Copy'}
-                      </Button>
-                    </div>
-                    <p className="leading-relaxed text-[#CBD5E1]">{prepKit.referralDm}</p>
-                  </div>
-                </>
-              ) : null}
-            </div>
-          </div>
-        </div>
+        <PrepKitDrawer
+          app={prepApp}
+          prepKit={prepKit}
+          loading={prepLoading}
+          lockedMessage={prepLockedMsg}
+          onClose={() => setPrepApp(null)}
+          onPrepKitUpdated={(next) => {
+            setPrepKit(next);
+            setApps((prev) =>
+              prev.map((row) =>
+                row.id === prepApp.id ? { ...row, interview_prep: next } : row
+              )
+            );
+          }}
+        />
       ) : null}
     </div>
   );

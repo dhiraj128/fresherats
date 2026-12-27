@@ -2,7 +2,11 @@
 
 import React from 'react';
 import { ShieldCheck, SlidersHorizontal, RotateCcw, Clock } from 'lucide-react';
-import { ATS_DISPLAY_META, ATS_PLATFORMS } from '@fresher-ats/shared';
+import {
+  ATS_DISPLAY_META,
+  ATS_PLATFORMS,
+  ROLE_CATEGORIES as SHARED_ROLE_CATEGORIES,
+} from '@fresher-ats/shared';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -16,17 +20,7 @@ export interface JobFilters {
   hideTraps: boolean;
 }
 
-const ROLE_CATEGORIES = [
-  'All',
-  'Software Engineering',
-  'Frontend',
-  'Backend',
-  'Full Stack',
-  'Data & AI',
-  'DevOps & Cloud',
-  'QA & Testing',
-  'Product & Design',
-];
+const ROLE_CATEGORIES = ['All', ...SHARED_ROLE_CATEGORIES];
 
 const EXPERIENCE_LEVELS = [
   { value: 'all', label: 'All Entry-Level' },

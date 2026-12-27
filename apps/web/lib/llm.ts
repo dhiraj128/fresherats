@@ -6,6 +6,7 @@ import {
   scoreResumeAgainstJd,
   scoreTailoredAgainstJd,
   type InterviewPrepKit,
+  type InterviewQuestionItem,
   type MasterProfile,
   type TailoredResume,
 } from '@fresher-ats/shared';
@@ -69,7 +70,8 @@ function clip(text: string, maxLen: number): string {
 
 async function callGeminiJson<T>(
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  maxOutputTokens = 2048
 ): Promise<T | null> {
   if (!isGeminiConfigured()) return null;
 
@@ -85,9 +87,9 @@ async function callGeminiJson<T>(
       },
     ],
     generationConfig: {
-      temperature: 0.15,
+      temperature: 0.2,
       responseMimeType: 'application/json',
-      maxOutputTokens: 2048,
+      maxOutputTokens,
     },
   });
 
@@ -553,71 +555,316 @@ STRICT RULES:
   return { answer: answer.trim(), usedFallback: true };
 }
 
+function sanitizeQuestionList(raw: unknown, fallbackDiff: 'Core' | 'Tricky' | 'Scenario' = 'Core'): InterviewQuestionItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const diffRaw = String(item.difficulty || fallbackDiff);
+      const difficulty: 'Core' | 'Tricky' | 'Scenario' =
+        diffRaw === 'Tricky' || diffRaw === 'Scenario' ? diffRaw : 'Core';
+      return {
+        question: String(item.question || '').trim(),
+        difficulty,
+        whatInterviewerTests: String(item.whatInterviewerTests || item.testing || '').trim(),
+        modelAnswer: String(item.modelAnswer || item.howToAnswer || '').trim(),
+      };
+    })
+    .filter((q) => q.question.length > 6 && q.modelAnswer.length > 6);
+}
+
 export async function generateInterviewPrepKit(params: {
   profile: MasterProfile;
   tailored: TailoredResume;
   companyName: string;
   jobTitle: string;
+  roleCategory?: string;
 }): Promise<{ prepKit: InterviewPrepKit; usedFallback: boolean }> {
-  const { profile, tailored, companyName, jobTitle } = params;
+  const { profile, tailored, companyName, jobTitle, roleCategory = '' } = params;
   const projects = tailored.selectedProjects?.length
     ? tailored.selectedProjects
-    : profile.projects.slice(0, 2);
+    : profile.projects.slice(0, 3);
+  const experience = tailored.selectedExperience?.length
+    ? tailored.selectedExperience
+    : profile.experience.slice(0, 2);
   const missing = tailored.missingSkills || [];
 
-  const systemPrompt = `You generate a concise, grounded Role Interview Prep Kit for an Indian college fresher.
+  const systemPrompt = `You are a senior Indian Hiring Manager & Interview Coach running a real multi-round fresher interview.
+Build a structured, actionable Indian Fresher Interviewer Playbook adapted strictly to BOTH the target job's real domain (Tech/SDE, Data/Analytics, AI/ML, Sales/Business, Finance/Legal, HR/Ops, Marketing, or Product) AND the student's actual resume facts.
+
 STRICT RULES:
-1. Reference ONLY real projects, internships, and skills from MasterProfile/TailoredResume.
-2. NEVER invent fake metrics, fake jobs, or claim experience in missingSkills.
-3. Return ONLY valid JSON matching:
+1. Reference ONLY real projects, internships, education, and skills from MasterProfile/TailoredResume. NEVER invent fake jobs, fake metrics, or claim experience in missingSkills.
+2. Return concise, crisp, interview-ready answers (concrete STAR / SQL / pitch / Excel / architecture specifics — zero generic fluff).
+3. Return ONLY valid JSON matching this exact structure:
 {
-  "projectGrillQuestions": [{ "question": string, "howToAnswer": string }],
-  "missingSkillDefense": [{ "skill": string, "defenseScript": string }],
-  "sixtySecondPitch": string,
-  "referralDm": string
-}`;
+  "introPitch": {
+    "hook": "1 crisp opening line",
+    "realResumeProof": "1-2 sentences citing real internship/project/metric",
+    "whyThisRole": "1 sentence tailored to company/role",
+    "spokenScript": "Full 60-second spoken script combining Hook + Proof + Why This Role",
+    "deliveryTips": ["tip 1", "tip 2", "tip 3"]
+  },
+  "projectGrill": [
+    { "question": "...", "difficulty": "Core"|"Tricky"|"Scenario", "whatInterviewerTests": "...", "modelAnswer": "..." }
+  ],
+  "roleScenarioQuestions": [
+    { "question": "...", "difficulty": "Core"|"Tricky"|"Scenario", "whatInterviewerTests": "...", "modelAnswer": "..." }
+  ],
+  "missingSkillDefense": [
+    { "skill": "...", "defenseScript": "..." }
+  ],
+  "hrBehavioral": [
+    { "question": "...", "difficulty": "Core"|"Tricky"|"Scenario", "whatInterviewerTests": "...", "modelAnswer": "..." }
+  ],
+  "questionsToAsk": ["sharp question 1", "sharp question 2", "sharp question 3"],
+  "referralDm": "3-4 sentence cold email / LinkedIn referral DM"
+}
+Exact counts: projectGrill = 5 deep questions, roleScenarioQuestions = 6 domain-authentic questions (mix Core/Tricky/Scenario), missingSkillDefense = 2-3 items, hrBehavioral = 3 real Indian fresher HR traps (e.g., salary/CTC expectations, relocation/notice, why this role/gap), questionsToAsk = 3 sharp questions.`;
 
   try {
-    const res = await callGeminiJson<Omit<InterviewPrepKit, 'generatedAt'>>(
+    const res = await callGeminiJson<Record<string, unknown>>(
       systemPrompt,
-      `TARGET: ${jobTitle} at ${companyName}\nPROJECTS: ${JSON.stringify(
-        projects
-      )}\nEXPERIENCE: ${JSON.stringify(
-        tailored.selectedExperience
-      )}\nMATCHED: ${JSON.stringify(
-        tailored.matchedKeywords
-      )}\nMISSING_SKILLS: ${JSON.stringify(missing)}`
+      `TARGET ROLE: ${jobTitle} (${roleCategory || 'General'}) at ${companyName}
+CANDIDATE: ${profile.basics.fullName || 'Fresher Candidate'}
+EDUCATION: ${JSON.stringify(profile.education)}
+EXPERIENCE: ${JSON.stringify(experience)}
+PROJECTS: ${JSON.stringify(projects)}
+MATCHED_SKILLS: ${JSON.stringify(tailored.matchedKeywords)}
+MISSING_SKILLS: ${JSON.stringify(missing)}`,
+      4096
     );
-    if (res?.sixtySecondPitch && Array.isArray(res.projectGrillQuestions)) {
-      return {
-        prepKit: {
-          projectGrillQuestions: res.projectGrillQuestions.slice(0, 5),
-          missingSkillDefense: (res.missingSkillDefense || []).slice(0, 5),
-          sixtySecondPitch: res.sixtySecondPitch,
-          referralDm: res.referralDm || tailored.coldEmailDraft || '',
-          generatedAt: new Date().toISOString(),
-        },
-        usedFallback: false,
-      };
+
+    if (res) {
+      const introRaw = (res.introPitch && typeof res.introPitch === 'object'
+        ? res.introPitch
+        : {}) as Record<string, unknown>;
+      const projectGrill = sanitizeQuestionList(res.projectGrill, 'Tricky').slice(0, 5);
+      const roleScenarioQuestions = sanitizeQuestionList(res.roleScenarioQuestions, 'Scenario').slice(0, 6);
+      const hrBehavioral = sanitizeQuestionList(res.hrBehavioral, 'Core').slice(0, 3);
+      const spokenScript = String(
+        introRaw.spokenScript || res.sixtySecondPitch || ''
+      ).trim();
+
+      if (spokenScript && (projectGrill.length > 0 || roleScenarioQuestions.length > 0)) {
+        const deliveryTips = Array.isArray(introRaw.deliveryTips)
+          ? introRaw.deliveryTips.map((t) => String(t).trim()).filter(Boolean).slice(0, 3)
+          : [];
+        const questionsToAsk = Array.isArray(res.questionsToAsk)
+          ? res.questionsToAsk.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
+          : [];
+        const missingDefense = Array.isArray(res.missingSkillDefense)
+          ? (res.missingSkillDefense as Array<Record<string, unknown>>)
+              .map((m) => ({
+                skill: String(m.skill || '').trim(),
+                defenseScript: String(m.defenseScript || '').trim(),
+              }))
+              .filter((m) => m.skill && m.defenseScript)
+              .slice(0, 4)
+          : [];
+
+        return {
+          prepKit: {
+            roleCategory: roleCategory || undefined,
+            introPitch: {
+              hook: String(introRaw.hook || '').trim(),
+              realResumeProof: String(introRaw.realResumeProof || '').trim(),
+              whyThisRole: String(introRaw.whyThisRole || '').trim(),
+              spokenScript,
+              deliveryTips: deliveryTips.length
+                ? deliveryTips
+                : [
+                    'Pause for one second after stating your hook so the panel locks in.',
+                    'Keep total speaking time between 50–65 seconds without reciting your CV line by line.',
+                    'End cleanly on why this exact role at the company excites you.',
+                  ],
+            },
+            projectGrill,
+            roleScenarioQuestions,
+            hrBehavioral,
+            questionsToAsk: questionsToAsk.length
+              ? questionsToAsk
+              : [
+                  `What does a standout first 90 days look like for a fresher in this ${jobTitle} role?`,
+                  `Which recurring challenge or metric is the team prioritizing this quarter?`,
+                  `How do junior hires typically get mentored and reviewed during their first project?`,
+                ],
+            projectGrillQuestions: projectGrill.map((q) => ({
+              question: q.question,
+              howToAnswer: q.modelAnswer,
+            })),
+            missingSkillDefense: missingDefense,
+            sixtySecondPitch: spokenScript,
+            referralDm: String(res.referralDm || tailored.coldEmailDraft || '').trim(),
+            generatedAt: new Date().toISOString(),
+          },
+          usedFallback: false,
+        };
+      }
     }
   } catch {
     // Deterministic fallback below
   }
 
+  const topProj = projects[0];
+  const spokenFallback = `Hi, I'm ${profile.basics.fullName || 'a recent graduate'}. I built ${
+    topProj?.name || 'practical projects'
+  } using ${(topProj?.techStack || []).slice(0, 3).join(', ') || 'my core stack'}, and I'm excited to apply for ${jobTitle} at ${companyName} where my background in ${
+    (tailored.matchedKeywords || []).slice(0, 3).join(', ') || 'problem solving'
+  } aligns directly.`;
+
+  const fallbackProjects: InterviewQuestionItem[] = projects.slice(0, 3).map((p) => ({
+    question: `Walk me through the architecture and biggest bottleneck you solved in ${p.name}.`,
+    difficulty: 'Tricky',
+    whatInterviewerTests: 'Depth of real ownership, design trade-offs, and debugging clarity.',
+    modelAnswer: `Walk through your core stack (${p.techStack.slice(0, 3).join(', ')}), explain why you chose it over alternatives, and highlight: "${p.bullets[0] || 'your main measurable contribution'}".`,
+  }));
+
+  const fallbackRole: InterviewQuestionItem[] = [
+    {
+      question: `How would you prioritize three urgent tasks during your first month as ${jobTitle} at ${companyName}?`,
+      difficulty: 'Scenario',
+      whatInterviewerTests: 'Structured prioritization and stakeholder communication.',
+      modelAnswer: 'Clarify impact and deadline for each item with your manager, execute the highest-leverage blocker first, and send concise progress updates before EOD.',
+    },
+    {
+      question: `Explain one core concept from ${jobTitle} in simple terms to a non-technical teammate.`,
+      difficulty: 'Core',
+      whatInterviewerTests: 'Fundamentals clarity and concise business communication.',
+      modelAnswer: 'Define the concept in one plain sentence, connect it to a real customer or revenue outcome, and avoid jargon unless asked.',
+    },
+  ];
+
+  const fallbackHr: InterviewQuestionItem[] = [
+    {
+      question: 'What are your CTC expectations as a fresher?',
+      difficulty: 'Tricky',
+      whatInterviewerTests: 'Self-awareness, flexibility, and cultural fit.',
+      modelAnswer: `I'm focused on learning and contributing strongly as ${jobTitle}. I'm open to ${companyName}'s standard fresher band for this role and happy to discuss details based on the full role scope.`,
+    },
+    {
+      question: 'Why should we hire you over other 2025/2026 graduates with similar grades?',
+      difficulty: 'Core',
+      whatInterviewerTests: 'Differentiation backed by concrete proof rather than adjectives.',
+      modelAnswer: `Beyond coursework, I've already delivered ${topProj?.name || 'hands-on projects'} end-to-end and aligned my skills directly with ${(tailored.matchedKeywords || []).slice(0, 3).join(', ') || 'this role'}.`,
+    },
+    {
+      question: 'Are you comfortable relocating and joining immediately?',
+      difficulty: 'Core',
+      whatInterviewerTests: 'Practical readiness and commitment.',
+      modelAnswer: `Yes, I am ${profile.autofillDefaults.willingToRelocate ? 'open to relocating' : 'ready to discuss location options'} and my notice/availability is ${profile.autofillDefaults.noticePeriod || 'immediate'}.`,
+    },
+  ];
+
   return {
     prepKit: {
-      projectGrillQuestions: projects.slice(0, 3).map((p) => ({
-        question: `Walk me through the architecture and biggest bottleneck you solved in ${p.name}.`,
-        howToAnswer: `Explain your core stack (${p.techStack.slice(0, 3).join(', ')}), why you chose it, and highlight: "${p.bullets[0] || 'your main engineering contribution'}".`,
+      roleCategory: roleCategory || undefined,
+      introPitch: {
+        hook: `Hi, I'm ${profile.basics.fullName || 'a recent graduate'} focused on ${jobTitle}.`,
+        realResumeProof: topProj
+          ? `Recently built ${topProj.name} using ${(topProj.techStack || []).slice(0, 3).join(', ')}.`
+          : 'Backed by hands-on academic and internship project delivery.',
+        whyThisRole: `Excited to contribute immediately to ${companyName}'s ${jobTitle} team.`,
+        spokenScript: spokenFallback,
+        deliveryTips: [
+          'Keep pace steady — target 50–65 seconds total.',
+          'Lead with one concrete project outcome instead of listing every tool.',
+          'Finish smiling with why this specific role excites you.',
+        ],
+      },
+      projectGrill: fallbackProjects,
+      roleScenarioQuestions: fallbackRole,
+      hrBehavioral: fallbackHr,
+      questionsToAsk: [
+        `What does success look like in the first 90 days for a fresher in this ${jobTitle} role?`,
+        'Which problem is the team most eager to solve this quarter?',
+        'How does mentorship and feedback work for new graduates?',
+      ],
+      projectGrillQuestions: fallbackProjects.map((q) => ({
+        question: q.question,
+        howToAnswer: q.modelAnswer,
       })),
-      missingSkillDefense: missing.slice(0, 4).map((skill) => ({
+      missingSkillDefense: missing.slice(0, 3).map((skill) => ({
         skill,
-        defenseScript: `I haven't shipped production code with ${skill} yet, but I have strong fundamentals in ${(tailored.matchedKeywords || []).slice(0, 2).join(' and ') || 'core CS'}, which transfers directly. I can ramp up on ${skill} quickly in week one.`,
+        defenseScript: `I haven't shipped production work with ${skill} yet, but my fundamentals in ${(tailored.matchedKeywords || []).slice(0, 2).join(' and ') || 'core concepts'} transfer directly and I can ramp up fast in week one.`,
       })),
-      sixtySecondPitch: `Hi, I'm ${profile.basics.fullName || 'a recent engineering graduate'}. I recently built ${projects[0]?.name || 'full-stack projects'} using ${(projects[0]?.techStack || []).slice(0, 3).join(', ') || 'modern web tooling'}, and I'm excited to apply for ${jobTitle} at ${companyName} where my background in ${(tailored.matchedKeywords || []).slice(0, 3).join(', ') || 'software engineering'} aligns directly.`,
-      referralDm: tailored.coldEmailDraft || `Hi! I'm applying for ${jobTitle} at ${companyName} and would really appreciate a referral if my background matches. Happy to share my 1-page resume!`,
+      sixtySecondPitch: spokenFallback,
+      referralDm:
+        tailored.coldEmailDraft ||
+        `Hi! I'm applying for ${jobTitle} at ${companyName} and would appreciate a referral if my background fits. Happy to share my 1-page resume!`,
       generatedAt: new Date().toISOString(),
     },
+    usedFallback: true,
+  };
+}
+
+export async function generateMorePrepQuestions(params: {
+  profile: MasterProfile;
+  tailored: TailoredResume;
+  companyName: string;
+  jobTitle: string;
+  roleCategory?: string;
+  round: 'role' | 'project' | 'hr';
+  existingQuestions: string[];
+}): Promise<{ newQuestions: InterviewQuestionItem[]; usedFallback: boolean }> {
+  const {
+    profile,
+    tailored,
+    companyName,
+    jobTitle,
+    roleCategory = '',
+    round,
+    existingQuestions,
+  } = params;
+
+  const roundLabel =
+    round === 'project'
+      ? 'Project & Internship Deep Grill (strictly grounded in the candidate resume)'
+      : round === 'hr'
+        ? 'Indian Fresher HR & Behavioral Trap Questions'
+        : `Domain Role & Scenario Questions for ${jobTitle} (${roleCategory || 'matching domain'})`;
+
+  const systemPrompt = `You are a senior Indian Hiring Manager generating a Live Drill Batch for a college fresher.
+Generate EXACTLY 5 brand-new, NON-REPEATING questions for round: ${roundLabel}.
+STRICT RULES:
+1. Do NOT repeat or paraphrase any question in EXISTING_QUESTIONS.
+2. Reference ONLY real projects, internships, and skills from the candidate resume (never invent fake experience).
+3. Mix difficulty realistically across "Core", "Tricky", and "Scenario".
+4. Return ONLY valid JSON:
+{
+  "questions": [
+    { "question": "...", "difficulty": "Core"|"Tricky"|"Scenario", "whatInterviewerTests": "...", "modelAnswer": "..." }
+  ]
+}`;
+
+  try {
+    const res = await callGeminiJson<{ questions?: unknown }>(
+      systemPrompt,
+      `TARGET ROLE: ${jobTitle} at ${companyName} (${roleCategory})
+EXPERIENCE: ${JSON.stringify(tailored.selectedExperience?.length ? tailored.selectedExperience : profile.experience.slice(0, 2))}
+PROJECTS: ${JSON.stringify(tailored.selectedProjects?.length ? tailored.selectedProjects : profile.projects.slice(0, 3))}
+SKILLS: ${JSON.stringify(tailored.matchedKeywords)}
+EXISTING_QUESTIONS_TO_AVOID: ${JSON.stringify(existingQuestions.slice(-30))}`,
+      2500
+    );
+    const cleaned = sanitizeQuestionList(res?.questions, round === 'hr' ? 'Core' : 'Scenario');
+    const seen = new Set(existingQuestions.map((q) => q.trim().toLowerCase()));
+    const fresh = cleaned.filter((q) => !seen.has(q.question.trim().toLowerCase())).slice(0, 5);
+    if (fresh.length >= 3) {
+      return { newQuestions: fresh, usedFallback: false };
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return {
+    newQuestions: [
+      {
+        question: `Describe a mistake or edge case you caught late in ${tailored.selectedProjects?.[0]?.name || 'your work'} and how you prevented it from repeating.`,
+        difficulty: 'Tricky',
+        whatInterviewerTests: 'Ownership, honesty, and systematic problem solving.',
+        modelAnswer: 'State the issue plainly without blaming others, explain the root cause check you added, and share the concrete safeguard you now follow every time.',
+      },
+    ],
     usedFallback: true,
   };
 }
