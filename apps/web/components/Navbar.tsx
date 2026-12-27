@@ -3,11 +3,12 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Puzzle, Sparkles, LogOut } from 'lucide-react';
+import { Puzzle, Sparkles, LogOut, Inbox } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/components/AuthProvider';
+import { isAdminEmail } from '@/lib/support-config';
 
 const NAV_LINKS = [
   { href: '/', label: 'Jobs' },
@@ -82,6 +83,16 @@ export function Navbar() {
 
           {user && (isConfigured || user.mode === 'local') ? (
             <div className="flex items-center gap-2">
+              {isAdminEmail(user.email) ? (
+                <Link
+                  href="/admin/tickets"
+                  className="hidden items-center gap-1 rounded-lg border border-[rgba(34,211,238,0.3)] bg-[#06B6D4]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#67E8F9] hover:bg-[#06B6D4]/20 lg:inline-flex"
+                  title="Founder Support Inbox"
+                >
+                  <Inbox className="h-3 w-3" />
+                  Admin Inbox
+                </Link>
+              ) : null}
               <Link
                 href="/pricing"
                 className="flex items-center gap-1.5 rounded-full border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.75)] px-3 py-1.5 font-mono text-[11px] text-[#F8FAFC] hover:border-[rgba(99,102,241,0.45)]"

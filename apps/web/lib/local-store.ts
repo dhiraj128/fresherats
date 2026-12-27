@@ -7,12 +7,14 @@ import type {
   ProfileRecord,
   TailoredResume,
 } from '@fresher-ats/shared';
+import type { SupportCategory, SupportTicket, SupportTicketStatus } from './support-config';
 import { SAMPLE_APPLICATIONS, SAMPLE_MASTER_PROFILE } from './sample-data';
 
 interface LocalDbState {
   profile: ProfileRecord;
   applications: ApplicationRecord[];
   usageLogs: Array<{ id: string; action: string; jobId: string | null; createdAt: string }>;
+  supportTickets?: SupportTicket[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.fresher-ats-local-data');
@@ -35,6 +37,7 @@ function defaultState(): LocalDbState {
     },
     applications: SAMPLE_APPLICATIONS,
     usageLogs: [],
+    supportTickets: [],
   };
 }
 
@@ -102,6 +105,57 @@ export function incrementLocalFreeCredit(): number {
 
 export function countLocalUsage(action: string): number {
   return readState().usageLogs.filter((u) => u.action === action).length;
+}
+
+export function addLocalSupportTicket(params: {
+  ticketCode: string;
+  userId: string | null;
+  email: string;
+  userPlan: string;
+  category: SupportCategory;
+  subject: string;
+  message: string;
+  paymentId: string | null;
+  pageUrl: string | null;
+}): SupportTicket {
+  const state = readState();
+  const ticket: SupportTicket = {
+    id: `tkt-${Date.now()}`,
+    ticket_code: params.ticketCode,
+    user_id: params.userId,
+    email: params.email,
+    user_plan: params.userPlan,
+    category: params.category,
+    subject: params.subject,
+    message: params.message,
+    payment_id: params.paymentId,
+    page_url: params.pageUrl,
+    status: 'open',
+    created_at: new Date().toISOString(),
+  };
+  state.supportTickets = [ticket, ...(state.supportTickets ?? [])];
+  writeState(state);
+  return ticket;
+}
+
+export function listLocalSupportTickets(): SupportTicket[] {
+  return [...(readState().supportTickets ?? [])].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+}
+
+export function updateLocalSupportTicketStatus(
+  id: string,
+  status: SupportTicketStatus
+): SupportTicket | null {
+  const state = readState();
+  const tickets = state.supportTickets ?? [];
+  const idx = tickets.findIndex((t) => t.id === id);
+  if (idx === -1) return null;
+  tickets[idx] = { ...tickets[idx], status };
+  state.supportTickets = tickets;
+  writeState(state);
+  return tickets[idx];
 }
 
 export function listLocalApplications(): ApplicationRecord[] {

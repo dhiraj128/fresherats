@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { AuthProvider } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
+import { SupportWidget } from '@/components/SupportWidget';
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
@@ -72,6 +73,7 @@ export default function RootLayout({
         <AuthProvider>
           <Navbar />
           {children}
+          <SupportWidget />
         </AuthProvider>
       </body>
     </html>
