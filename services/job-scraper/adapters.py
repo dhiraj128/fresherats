@@ -214,9 +214,9 @@ def fetch_smartrecruiters(
     any_ok = False
     last_err: str | None = None
 
-    # Pass 1: all India postings (paginated up to 500)
-    for offset in range(0, 500, 100):
-        url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=IN&limit=100&offset={offset}"
+    # Pass 1: all India postings (SmartRecruiters REQUIRES lowercase country=in!)
+    for offset in range(0, 600, 100):
+        url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=in&limit=100&offset={offset}"
         resp = session.get(url, timeout=REQUEST_TIMEOUT)
         if not resp.ok:
             last_err = f"HTTP {resp.status_code}"
@@ -275,7 +275,7 @@ def fetch_smartrecruiters(
 
         jd_text = ""
         apply_url = f"https://jobs.smartrecruiters.com/{slug}/{posting_id}"
-        if detail_fetched < 60:
+        if detail_fetched < 120:
             try:
                 detail_resp = session.get(
                     f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{posting_id}",
@@ -410,23 +410,28 @@ def fetch_workday(
 
     base_host = f"https://{slug}.{wd_instance}.myworkdayjobs.com"
     list_url = f"{base_host}/wday/cxs/{slug}/{site_id}/jobs"
-    # (searchText, max_offset) — India paginated up to 180, targeted entry-level sweeps up to 60–80
+    # Targeted India/fresher sweeps across all 8 sectors
     query_plan = (
-        ("India", 160),
-        ("India intern", 60),
-        ("India graduate", 60),
-        ("India trainee", 40),
+        ("India", 180),
+        ("India intern", 80),
+        ("India graduate", 80),
+        ("India trainee", 60),
         ("India fresher", 40),
-        ("India analyst", 60),
-        ("India associate", 60),
-        ("India engineer", 40),
+        ("India software", 60),
+        ("India data", 60),
+        ("India cloud", 40),
+        ("India qa", 40),
+        ("India product", 40),
+        ("India design", 40),
+        ("India analyst", 80),
+        ("India associate", 80),
     )
     seen_paths: set[str] = set()
     results: list[dict[str, Any]] = []
     any_ok = False
     last_err: str | None = None
     detail_fetched = 0
-    max_details = 55
+    max_details = 85
 
     for search_text, max_offset in query_plan:
         for offset in range(0, max_offset + 1, 20):

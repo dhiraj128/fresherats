@@ -501,76 +501,76 @@ def classify_role_category(title: str, jd_text: str = "") -> str:
 
     # 1. Finance, Risk & Legal
     if re.search(
-        r"(chartered\s+accountant|\bca\b|\blegal\b|\bcounsel\b|\battorney\b|\bparalegal\b|\btax\b|\baudit\b|\baccounting\b|\baccountant\b|accounts\s+payable|accounts\s+receivable|controllership|\bfinance\b|\bfinancial\b|investment\s+banking|wealth\s+management|\bcompliance\b|\bgrc\b|\binsurance\b|\brisk\b|\bfraud\b|\bcredit\b|treasury|underwrit|actuar|anti[\s\-]?money|aml\b|\bkyc\b|regulatory|payroll|billing|pricing\s+analyst|cash\s+management|private\s+financing|fund\s+accounting|valuation|equity\s+research)",
+        r"(chartered\s+accountant|\bca\b|\blegal\b|\bcounsel\b|\battorney\b|\bparalegal\b|\btax\b|\baudit\b|\baccounting\b|\baccountant\b|accounts\s+payable|accounts\s+receivable|controllership|\bfinance\b|\bfinancial\b|investment\s+banking|wealth\s+management|\bcompliance\b|\bgrc\b|\binsurance\b|\brisk\b|\bfraud\b|\bcredit\b|treasury|underwrit|actuar|anti[\s\-]?money|aml\b|\bkyc\b|regulatory|payroll|billing|pricing\s+analyst|cash\s+management|private\s+financing|fund\s+accounting|valuation|equity\s+research|\bm\s*&\s*a\b|capital\s+deployment|liquidity|apac\s+markets|global\s+markets|investment\s+analyst|banking\s+analyst|ip\s+analyst|patent\s+analyst|corporate\s+development|taxation|fp&a|fpa\b|collections|reconciliation|bookkeep)",
         title_l,
     ):
         return "Finance, Risk & Legal"
 
-    # 2. Core Engineering & Internships (hardware/mech/elec/semiconductor/embedded/generic campus internships)
+    # 2. Product & Design (check early so "User Experience Design Associate" never falls to Core)
     if re.search(
-        r"(mechanical|electrical|electronics|civil\s+engineer|chemical\s+engineer|industrial\s+engineer|manufacturing|hardware|embedded|firmware|vlsi|\brtl\b|\bpcb\b|semiconductor|silicon|\basic\b|\bfpga\b|verification\s+engineer|physical\s+design|analog\s+design|automotive|powertrain|robotics|mechatronics|aerospace|avionics|thermal|structural|hvac|instrumentation|maintenance\s+engineer|field\s+service|commissioning|plant\s+engineer|process\s+engineer|cad\s+engineer|rf\s+engineer|optical|battery|supply\s+chain\s+engineer|quality\s+engineer(?!.*software))",
+        r"(product\s+manage|product\s+owner|product\s+analyst|product\s+design|product\s+ops|ui\s*/\s*ux|\bux\b|user\s+experience|ui\s+design|graphic\s+design|visual\s+design|interaction\s+design|brand\s+design|motion\s+design|content\s+design|design\s+system|user\s+research|\bdesigner\b|\bart\s+direct|video\s+editor|illustrator|creative\s+intern|product\s+specialist)",
         title_l,
     ):
-        return "Core Engineering & Internships"
+        return "Product & Design"
 
     # 3. AI & ML
     if re.search(
-        r"(machine\s+learning|\bml\b|\bai\b|\bgenai\b|\bllm\b|\bnlp\b|deep\s+learning|computer\s+vision|data\s+scien|research\s+scientist|applied\s+scientist|prompt\s+engineer|reinforcement\s+learning|speech\s+engineer|ai\s+safety)",
+        r"(machine\s+learning|\bml\b|\bai\b|\bgenai\b|\bllm\b|\bnlp\b|deep\s+learning|computer\s+vision|data\s+scien|research\s+scientist|applied\s+scientist|prompt\s+engineer|reinforcement\s+learning|speech\s+engineer|ai\s+safety|natural\s+language|neural)",
         title_l,
     ):
         return "AI & ML"
 
     # 4. Data & Analytics
     if re.search(
-        r"(data\s+analyst|data\s+engineer|analytics|business\s+intelligence|\bbi\b|business\s+analyst|system\s+analyst|workday\s+analyst|sql\s+analyst|quantitative|\bquant\b|reporting\s+analyst|research\s+analyst|market\s+research|insights\s+analyst|etl\b|data\s+ops|data\s+governance|data\s+management|data\s+quality|statistical|economist|pricing\s+analytics)",
+        r"(data\s+analyst|data\s+engineer|data\s+delivery|data\s+&\s+digital|\banalytics\b|business\s+intelligence|\bbi\b|business\s+analyst|business\s+systems?\s+analyst|systems?\s+analyst|workday\s+analyst|sql\s+analyst|quantitative|\bquant\b|reporting\s+analyst|research\s+analyst|market\s+research|insights?\s+analyst|etl\b|data\s+ops|data\s+governance|data\s+management|data\s+quality|statistical|economist|pricing\s+analytics|epidemiology\s+analyst|value\s+analyst|spot\s+analyst|field\s+reporting|insights\b|data\s+associate|database\s+design|decision\s+scien)",
         title_l,
     ):
         return "Data & Analytics"
 
     # 5. Cloud, DevOps & QA
     if re.search(
-        r"(devops|\bsre\b|site\s+reliability|\bcloud\b|infrastructure|platform\s+engineer|kubernetes|cyber\s*security|infosec|security\s+engineer|security\s+analyst|\bsoc\b|network\s+engineer|systems?\s+administrator|sysadmin|linux\s+engineer|release\s+engineer|build\s+engineer|observability|\bqa\b|\bsdet\b|quality\s+assurance|software\s+test|test\s+engineer|testing\s+engineer|automation\s+test|test\s+automation|performance\s+test|manual\s+test|verification\s+and\s+validation|it\s+support|technical\s+support\s+engineer|solutions?\s+engineer|implementation\s+engineer|database\s+admin|\bdba\b)",
+        r"(devops|\bsre\b|site\s+reliability|\bcloud\b|infrastructure|platform\s+engineer|kubernetes|cyber\s*security|infosec|security\s+engineer|security\s+analyst|\bsoc\b|network\s+engineer|systems?\s+administrator|sysadmin|linux\s+engineer|release\s+engineer|build\s+engineer|observability|\bqa\b|\bsdet\b|quality\s+assurance|quality\s+analyst|software\s+test|test\s+engineer|testing\s+engineer|automation\s+test|test\s+automation|performance\s+test|manual\s+test|verification\s+and\s+validation|it\s+support|it\s+analyst|technical\s+support\s+engineer|solutions?\s+engineer|implementation\s+engineer|database\s+admin|\bdba\b|hosting\s+delivery|incident\s+management|enterprise\s+resilience|resilience\s+and\s+incident|sre\b|devsecops|information\s+security|sap\s+basis|sap\s+solman|cloud\s+ops|noc\b)",
         title_l,
     ):
         return "Cloud, DevOps & QA"
 
-    # 6. Product & Design
+    # 6. Software Engineering (check BEFORE generic Support/Ops so "Associate IS Prog Analyst" / "Applications Programming" match cleanly)
     if re.search(
-        r"(product\s+manage|product\s+owner|product\s+analyst|product\s+design|product\s+ops|ui\s*/\s*ux|\bux\b|ui\s+design|graphic\s+design|visual\s+design|interaction\s+design|brand\s+design|motion\s+design|content\s+design|design\s+system|user\s+research|\bdesigner\b|\bart\s+direct|video\s+editor|illustrator|creative\s+intern)",
-        title_l,
-    ):
-        return "Product & Design"
-
-    # 7. Business, Ops & Marketing
-    if re.search(
-        r"(talent\s+acquisition|\brecruiter\b|\brecruiting\b|human\s+resources|\bhr\b|people\s+partner|people\s+operations|people\s+support|people\s+experience|customer\s+support|customer\s+service|customer\s+success|customer\s+care|client\s+support|client\s+service|technical\s+support(?!\s+engineer)|\bcst\b|tele[\s\-]?caller|supply\s+chain|\blogistics\b|\bprocurement\b|resolutions\s+associate|product\s+support|operations|service\s+operation|deal\s+desk|public\s+sector\s+delivery|office\s+coordinator|\badmin\b|\bsales\b|business\s+development|\bbdr\b|\bsdr\b|account\s+executive|account\s+associate|account\s+manager|partnerships|revenue|\bsmb\b|inside\s+sales|enterprise\s+sales|\bmarketing\b|\bbrand\b|\bcopywriter\b|content\s+writer|social\s+media|\bseo\b|\bsem\b|growth\b|demand\s+gen|communications|\bpr\b|public\s+relations|community\s+manage|events?\s+|digital\s+media|campaign|merchandising|category\s+associate|catalog|store\s+ops|project\s+coordinator|program\s+coordinator|pmo\b|consulting|consultant|strategy|business\s+associate|general\s+management|founder'?s?\s+office|onboarding|trust\s+&\s+safety|content\s+moderator|vendor\s+manage)",
-        title_l,
-    ):
-        return "Business, Ops & Marketing"
-
-    # 8. Software Engineering
-    if re.search(
-        r"(\bsoftware\b|frontend|front[\s\-]?end|backend|back[\s\-]?end|full[\s\-]?stack|\bdeveloper\b|\bprogrammer\b|\bsde\b|\bswe\b|\bmobile\b|\bandroid\b|\bios\b|flutter|react\s+native|web\s+engineer|systems?\s+engineer|database\s+engineer|search\s+.*engineer|application\s+engineer|integration\s+engineer|developer\s+experience|dx\s+engineer|devrel|developer\s+advocate|member\s+of\s+technical\s+staff|\bmts\b|solutions?\s+developer|api\s+engineer|compiler|graphics\s+engineer|game\s+engineer|blockchain|web3|solidity|salesforce\s+developer|sap\s+developer|servicenow\s+developer)",
+        r"(\bsoftware\b|frontend|front[\s\-]?end|backend|back[\s\-]?end|full[\s\-]?stack|\bdeveloper\b|\bprogrammer\b|\bprogramming\b|\bprog\s+analyst\b|\bsde\b|\bswe\b|\bmobile\b|\bandroid\b|\bios\b|flutter|react\s+native|web\s+engineer|systems?\s+engineer|database\s+engineer|search\s+.*engineer|application\s+engineer|applications?\s+programming|integration\s+engineer|developer\s+experience|dx\s+engineer|devrel|developer\s+advocate|member\s+of\s+technical\s+staff|\bmts\b|solutions?\s+developer|api\s+engineer|compiler|graphics\s+engineer|game\s+engineer|blockchain|web3|solidity|salesforce\s+developer|sap\s+developer|servicenow\s+developer|technology\s+analyst|associate\s+is\s+(?:engineer|analyst)|specialist\s+is\s+|is\s+bus\s+sys|software\s+engineering|tech(?:nology)?\s+associate|java\b|python\b|node\.?js|react\b|golang|typescript|angular|dotnet|\.net\b|c\+\+|abap|mainframe|plm\s+support|mes\s+&\s+digital|sap\s+enablenow)",
         title_l,
     ):
         return "Software Engineering"
 
+    # 7. Core Engineering & Internships (hardware/mech/elec/semiconductor/embedded/manufacturing/R&D)
+    if re.search(
+        r"(mechanical|electrical|electronics|civil\s+engineer|chemical\s+engineer|industrial\s+engineer|manufacturing|hardware|embedded|firmware|vlsi|\brtl\b|\bpcb\b|semiconductor|silicon|\basic\b|\bfpga\b|verification\s+engineer|physical\s+design|analog\s+design|automotive|powertrain|robotics|mechatronics|aerospace|avionics|thermal|structural|hvac|instrumentation|maintenance\s+engineer|field\s+service|commissioning|plant\s+engineer|process\s+engineer|cad\s+engineer|rf\s+engineer|optical|battery|supply\s+chain\s+engineer|iti\s*[\-–]?\s*trainee|technical\s+associate\s+quality|quality\s+engineer|retrofit|lab\s+applications|airframe|cabinet|cabin\s+|production\s+engineer|research\s+phd\s+intern|research\s+associate|valve\s+instrumentation|study\s+delivery|mes\s*\(|manufacturing\s+execution)",
+        title_l,
+    ):
+        return "Core Engineering & Internships"
+
+    # 8. Business, Ops & Marketing
+    if re.search(
+        r"(talent\s+acquisition|\brecruiter\b|\brecruiting\b|human\s+resources|\bhr\b|people\s+partner|people\s+operations|people\s+support|people\s+experience|customer\s+support|customer\s+service|customer\s+success|customer\s+care|client\s+support|client\s+service|technical\s+support(?!\s+engineer)|\bsupport\s+associate\b|\bsupport\s+analyst\b|\bcst\b|tele[\s\-]?caller|supply\s+chain|\blogistics\b|\bprocurement\b|resolutions\s+associate|product\s+support|operations|service\s+operation|deal\s+desk|public\s+sector\s+delivery|office\s+coordinator|\badmin(?:istrative)?\b|\bsales\b|business\s+development|\bbdr\b|\bsdr\b|account\s+executive|account\s+associate|account\s+manager|partnerships|revenue|\bsmb\b|inside\s+sales|enterprise\s+sales|\bmarketing\b|\bbrand\b|\bcopywriter\b|content\s+writer|social\s+media|\bseo\b|\bsem\b|growth\b|demand\s+gen|communications|\bpr\b|public\s+relations|community\s+manage|events?\s+|digital\s+media|campaign|merchandising|category\s+associate|catalog|store\s+ops|project\s+coordinator|program\s+coordinator|program\s+management|pmo\b|consulting|consultant|strategy|business\s+associate|general\s+management|founder'?s?\s+office|onboarding|trust\s+&\s+safety|content\s+moderator|vendor\s+manage|field\s+effectiveness|learning\s+technology|efficiency\s+leader|trainee\s+tbm|commercial)",
+        title_l,
+    ):
+        return "Business, Ops & Marketing"
+
     # Generic intern / graduate / trainee fallback → check JD snippet first, else Core Engineering & Internships
-    jd_l = (jd_text or "")[:600].lower()
+    jd_l = (jd_text or "")[:1200].lower()
     if any(k in jd_l for k in ("machine learning", "deep learning", "pytorch", "tensorflow", "llm", "nlp")):
         return "AI & ML"
-    if any(k in jd_l for k in ("power bi", "tableau", "sql analyst", "business intelligence", "data analysis")):
+    if any(k in jd_l for k in ("power bi", "tableau", "sql analyst", "business intelligence", "data analysis", "data visualization")):
         return "Data & Analytics"
-    if any(k in jd_l for k in ("kubernetes", "terraform", "ci/cd", "devops", "playwright", "selenium")):
+    if any(k in jd_l for k in ("kubernetes", "terraform", "ci/cd", "devops", "playwright", "selenium", "quality assurance")):
         return "Cloud, DevOps & QA"
     if any(k in jd_l for k in ("figma", "wireframe", "ui/ux", "user research", "product roadmap")):
         return "Product & Design"
-    if any(k in jd_l for k in ("accounting", "balance sheet", "taxation", "audit", "legal contract", "compliance")):
+    if any(k in jd_l for k in ("accounting", "balance sheet", "taxation", "audit", "legal contract", "compliance", "financial modeling")):
         return "Finance, Risk & Legal"
-    if any(k in jd_l for k in ("human resources", "recruitment", "sales pipeline", "marketing campaign", "customer support", "supply chain")):
-        return "Business, Ops & Marketing"
-    if any(k in jd_l for k in ("python", "java", "typescript", "javascript", "c++", "software development", "react", "node.js")):
+    if any(k in jd_l for k in ("python", "java", "typescript", "javascript", "c++", "software development", "react", "node.js", "rest api")):
         return "Software Engineering"
+    if any(k in jd_l for k in ("human resources", "recruitment", "sales pipeline", "marketing campaign", "customer support", "supply chain", "operations", "stakeholder")):
+        return "Business, Ops & Marketing"
 
     return "Core Engineering & Internships"
 
