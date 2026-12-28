@@ -22,7 +22,7 @@ import { useAuth } from '@/components/AuthProvider';
 
 const FAQS = [
   {
-    q: 'How do I connect Chrome Extension v1.2.2 & run 1-Click Apply?',
+    q: 'How do I connect Chrome Extension v1.2.3 & run 1-Click Apply?',
     a: 'Open /extension, download fresherats-extension.zip, unzip it, enable Developer Mode in chrome://extensions, and click Load unpacked. Then open the side panel, click "Connect & Sync Profile" once, visit any supported ATS job, and hit "Start 1-Click Apply Flow".',
   },
   {

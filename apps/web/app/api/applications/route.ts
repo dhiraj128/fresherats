@@ -222,7 +222,7 @@ export async function POST(request: Request) {
 
 /**
  * PATCH /api/applications
- * Preserves full compatibility with Chrome Extension v1.2.2 ("Mark Applied").
+ * Preserves full compatibility with Chrome Extension v1.2.3 ("Mark Applied").
  * When transitioning an application from 'saved' -> 'applied', enforces the
  * 14-day / 3 free auto-apply cap (and Starter Pack 25 cap) strictly server-side.
  */

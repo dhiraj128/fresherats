@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { FilterSidebar, type JobFilters } from '@/components/FilterSidebar';
 import { JobCard, JobCardSkeleton } from '@/components/JobCard';
 import { JobPreviewModal } from '@/components/JobPreviewModal';
+import { StudentReviewsSection } from '@/components/StudentReviewsSection';
 
 interface JobBoardClientProps {
   initialJobs: JobListItem[];
@@ -402,6 +403,9 @@ export function JobBoardClient({
           )}
         </main>
       </div>
+
+      {/* Student Reviews & Feedback (below full job grid, outside left Filter sidebar) */}
+      <StudentReviewsSection id="home-student-reviews" />
 
       {/* Mobile Bottom-Sheet Filter Drawer */}
       {mobileFiltersOpen ? (

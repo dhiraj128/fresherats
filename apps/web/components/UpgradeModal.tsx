@@ -98,11 +98,11 @@ export function UpgradeModal({ open, reason, message, onClose }: UpgradeModalPro
                   }`}
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-heading text-sm font-bold text-[#F8FAFC]">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-heading text-sm font-bold leading-snug text-[#F8FAFC]">
                         {plan.name}
                       </span>
-                      <span className="rounded-full border border-[#34D399]/40 bg-[#10B981]/20 px-2 py-0.5 font-mono text-[9px] font-bold text-[#34D399]">
+                      <span className="shrink-0 whitespace-nowrap rounded-full border border-[#34D399]/40 bg-[#10B981]/20 px-2 py-0.5 font-mono text-[9px] font-bold text-[#34D399]">
                         {plan.discountBadge || '50% OFF'}
                       </span>
                     </div>

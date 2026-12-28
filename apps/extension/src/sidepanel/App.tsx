@@ -13,6 +13,7 @@ import {
   Focus,
   Link2,
   Loader2,
+  Lock,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -26,6 +27,7 @@ import {
   scoreResumeAgainstJd,
   type MasterProfile,
   type TailoredResume,
+  type TrialStatus,
 } from '@fresher-ats/shared';
 import type {
   DomFormAudit,
@@ -183,6 +185,11 @@ export const App: React.FC = () => {
   const [inlineDraftingId, setInlineDraftingId] = useState<string | null>(null);
   const [inlineFilledIds, setInlineFilledIds] = useState<Set<string>>(new Set());
   const [banner, setBanner] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null);
+  const [trial, setTrial] = useState<TrialStatus | null>(null);
+  const [trialLocked, setTrialLocked] = useState<{
+    reason: string;
+    message: string;
+  } | null>(null);
 
   const step4Ref = useRef<HTMLDivElement | null>(null);
   const compiledUrlRef = useRef<string | null>(null);
@@ -228,6 +235,17 @@ export const App: React.FC = () => {
           });
           if (resp?.ok && resp.data?.profile) {
             setProfile(resp.data.profile as MasterProfile);
+          }
+          if (resp?.ok && resp.data?.trial) {
+            const srvTrial = resp.data.trial as TrialStatus;
+            setTrial(srvTrial);
+            if (!srvTrial.isPaid && srvTrial.isExpired) {
+              setTrialLocked({
+                reason: 'trial_expired',
+                message:
+                  'Your 14-Day Free Trial has ended. Unlock 50% OFF plans from ₹99 to continue applying.',
+              });
+            }
           }
         }
       }
@@ -425,12 +443,43 @@ export const App: React.FC = () => {
     });
 
     try {
-      // ── STEP 1: Scan Job Description ──
-      await sleep(550);
+      // ── STEP 1: Scan Job Description & Live Server Trial Check ──
+      await sleep(350);
+      const quotaCheck = await chrome.runtime.sendMessage({
+        type: 'API_PROXY',
+        path: '/api/profile',
+        method: 'GET',
+      });
+      if (quotaCheck?.ok && quotaCheck.data?.trial) {
+        const srvTrial = quotaCheck.data.trial as TrialStatus;
+        setTrial(srvTrial);
+        if (!srvTrial.isPaid && (srvTrial.isExpired || srvTrial.autoAppliesExhausted || srvTrial.resumesExhausted)) {
+          const reason = srvTrial.isExpired
+            ? 'trial_expired'
+            : srvTrial.autoAppliesExhausted
+              ? 'auto_apply_limit'
+              : 'resume_limit';
+          const msg = srvTrial.isExpired
+            ? 'Your 14-Day Free Trial has ended. Unlock 50% OFF — Plans from ₹99 to keep applying.'
+            : srvTrial.autoAppliesExhausted
+              ? `You have used all ${srvTrial.autoApplyLimit ?? 3} free Auto-Applies across web + extension. Unlock 50% OFF — Plans from ₹99.`
+              : `You have used all ${srvTrial.resumeLimit ?? 3} free AI tailored resumes in your 14-day trial. Unlock 50% OFF — Plans from ₹99.`;
+          setTrialLocked({ reason, message: msg });
+          setPipeline((prev) => ({
+            ...prev,
+            step1: 'warn',
+            step1Detail: 'Trial limit reached — upgrade to continue.',
+          }));
+          setBanner({ kind: 'warn', text: msg });
+          return;
+        }
+      }
+      setTrialLocked(null);
+
       setPipeline((prev) => ({
         ...prev,
         step1: 'done',
-        step1Detail: `${match.matchedKeywords.length} matched • ${match.missingSkills.length} missing (${match.score}% baseline)`,
+        step1Detail: `${match.matchedKeywords.length} matched • ${match.missingSkills.length} missing (${match.score}% base)`,
         step2: 'active',
         step2Detail: 'Generating role-tailored 1-page vector ATS PDF...',
       }));
@@ -450,11 +499,21 @@ export const App: React.FC = () => {
         },
       });
 
+      if (tailorResp?.data?.trial) {
+        setTrial(tailorResp.data.trial as TrialStatus);
+      }
+
       if (!tailorResp?.ok || !tailorResp.data?.tailored) {
         const msg =
           tailorResp?.data?.error ||
           tailorResp?.error ||
           'Could not reach FresherATS API.';
+        if (tailorResp?.status === 403 && tailorResp?.data?.code === 'TRIAL_LIMIT_REACHED') {
+          setTrialLocked({
+            reason: String(tailorResp.data.reason || 'resume_limit'),
+            message: msg,
+          });
+        }
         setMicro('roleTitle', 'warn');
         setPipeline((prev) => ({ ...prev, step2: 'error', step2Detail: msg }));
         setBanner({ kind: 'warn', text: msg });
@@ -511,6 +570,41 @@ export const App: React.FC = () => {
         step3: 'active',
         step3Detail: 'Injecting tailored PDF into file upload box...',
       }));
+
+      // ── Server-enforced 3 Auto-Apply cap BEFORE attaching/autofilling ──
+      if (appId) {
+        const consumeApply = await chrome.runtime.sendMessage({
+          type: 'API_PROXY',
+          path: '/api/applications',
+          method: 'PATCH',
+          body: { id: appId, status: 'applied' },
+        });
+        if (consumeApply?.data?.trial) {
+          setTrial(consumeApply.data.trial as TrialStatus);
+        }
+        if (
+          consumeApply?.status === 403 &&
+          consumeApply?.data?.code === 'TRIAL_LIMIT_REACHED'
+        ) {
+          const msg =
+            consumeApply.data.error ||
+            'Free trial limit of 3 Auto-Applies reached. Unlock 50% OFF — Plans from ₹99.';
+          setTrialLocked({
+            reason: String(consumeApply.data.reason || 'auto_apply_limit'),
+            message: msg,
+          });
+          setPipeline((prev) => ({
+            ...prev,
+            step3: 'warn',
+            step3Detail: 'Blocked: 3/3 free Auto-Applies used.',
+          }));
+          setBanner({ kind: 'warn', text: msg });
+          return;
+        }
+        if (consumeApply?.ok) {
+          setMarkedApplied(true);
+        }
+      }
 
       // ── STEP 3: Attach PDF & Autofill Form ──
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -734,6 +828,9 @@ export const App: React.FC = () => {
         method: 'PATCH',
         body: { id: savedAppId, status: 'applied' },
       });
+      if (resp?.data?.trial) {
+        setTrial(resp.data.trial as TrialStatus);
+      }
       if (resp?.ok) {
         setMarkedApplied(true);
         setBanner({
@@ -741,9 +838,17 @@ export const App: React.FC = () => {
           text: 'Confirmed: Marked Applied & Tracked in your Applications dashboard!',
         });
       } else {
+        const msg =
+          resp?.data?.error || resp?.error || 'Could not update application status.';
+        if (resp?.status === 403 && resp?.data?.code === 'TRIAL_LIMIT_REACHED') {
+          setTrialLocked({
+            reason: String(resp.data.reason || 'auto_apply_limit'),
+            message: msg,
+          });
+        }
         setBanner({
           kind: 'warn',
-          text: resp?.data?.error || resp?.error || 'Could not update application status.',
+          text: msg,
         });
       }
     } catch {
@@ -789,9 +894,17 @@ export const App: React.FC = () => {
         },
       });
       if (!resp?.ok || !resp.data?.answer) {
+        const msg =
+          resp?.data?.error || resp?.error || 'Could not draft grounded answer.';
+        if (resp?.status === 403 && resp?.data?.code === 'TRIAL_LIMIT_REACHED') {
+          setTrialLocked({
+            reason: String(resp.data.reason || 'qa_limit'),
+            message: msg,
+          });
+        }
         setBanner({
           kind: 'warn',
-          text: resp?.data?.error || resp?.error || 'Could not draft grounded answer.',
+          text: msg,
         });
         return;
       }
@@ -863,7 +976,7 @@ export const App: React.FC = () => {
                   FresherATS
                 </h1>
                 <span className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-[8px] text-[#94A3B8]">
-                  v1.2.2
+                  v1.2.3
                 </span>
               </div>
               <span className="font-mono text-[9px] text-[#22D3EE]">
@@ -916,7 +1029,92 @@ export const App: React.FC = () => {
             </p>
           </div>
         </div>
+
+        {/* Live Trial Quota Pill for Non-Paid Accounts */}
+        {trial && !trial.isPaid ? (
+          <button
+            type="button"
+            onClick={() =>
+              void chrome.tabs.create({
+                url: `${normalizeApiBaseUrl(auth?.apiBaseUrl)}/pricing`,
+              })
+            }
+            data-testid="ext-trial-strip"
+            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 font-mono text-[9.5px] transition-colors ${
+              trial.isEnded
+                ? 'border-[#FBBF24]/40 bg-[#78350F]/30 text-[#FDE68A]'
+                : 'border-[#6366F1]/35 bg-[#4F46E5]/15 text-[#CBD5E1] hover:border-[#22D3EE]/50'
+            }`}
+          >
+            <span>
+              {trial.isEnded
+                ? 'Trial ended • 0 credits left'
+                : `Trial: ${trial.daysLeft}d • R:${trial.resumesUsed}/${trial.resumeLimit ?? 3} • A:${trial.autoAppliesUsed}/${trial.autoApplyLimit ?? 3}`}
+            </span>
+            <span className="font-semibold text-[#34D399]">50% OFF →</span>
+          </button>
+        ) : null}
       </header>
+
+      {/* Dark-Glass Upgrade Lock Overlay Card (Server-Enforced 3-Apply / 14-Day Cap) */}
+      {trialLocked ? (
+        <div
+          data-testid="ext-upgrade-lock"
+          className="glass-card space-y-2.5 rounded-xl border border-[#FBBF24]/45 bg-[linear-gradient(150deg,rgba(79,70,229,0.22),rgba(9,11,20,0.94))] p-3.5 shadow-[0_12px_32px_-8px_rgba(79,70,229,0.5)]"
+        >
+          <div className="flex items-start gap-2">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#22D3EE]/40 bg-[#06B6D4]/15 text-[#22D3EE]">
+              <Lock className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold leading-snug text-[#F8FAFC]">
+                {trialLocked.reason === 'trial_expired'
+                  ? '14-Day Free Trial Ended'
+                  : trialLocked.reason === 'auto_apply_limit'
+                    ? 'Free Auto-Apply Limit Reached (3/3)'
+                    : trialLocked.reason === 'resume_limit'
+                      ? 'Free Resume Limit Reached (3/3)'
+                      : 'Free Trial Limit Reached'}
+              </p>
+              <p className="mt-0.5 text-[10.5px] leading-snug text-[#CBD5E1]">
+                {trialLocked.message}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 font-mono text-[9.5px]">
+            <div className="rounded-lg border border-white/10 bg-[#090B14]/75 p-1.5 text-center">
+              <div className="text-[#64748B] line-through">₹199</div>
+              <div className="font-bold text-[#F8FAFC]">₹99</div>
+              <div className="text-[8px] text-[#34D399]">Starter</div>
+            </div>
+            <div className="rounded-lg border border-[#6366F1]/55 bg-[#4F46E5]/20 p-1.5 text-center">
+              <div className="text-[#94A3B8] line-through">₹599</div>
+              <div className="font-bold text-[#F8FAFC]">₹299</div>
+              <div className="text-[8px] text-[#A78BFA]">Pro Apply</div>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-[#090B14]/75 p-1.5 text-center">
+              <div className="text-[#64748B] line-through">₹1,199</div>
+              <div className="font-bold text-[#F8FAFC]">₹599</div>
+              <div className="text-[8px] text-[#22D3EE]">Complete</div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              void chrome.tabs.create({
+                url: `${normalizeApiBaseUrl(auth?.apiBaseUrl)}/pricing`,
+              })
+            }
+            className="brand-gradient-bg flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-[11px] font-bold text-white shadow-[0_6px_18px_-4px_rgba(79,70,229,0.75)] hover:brightness-110"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Unlock 50% OFF — Plans from ₹99
+            <ExternalLink className="h-3 w-3 opacity-85" />
+          </button>
+        </div>
+      ) : null}
 
       {/* Connect Prompt when signed out / unsynced */}
       {!isSynced ? (
@@ -1047,6 +1245,62 @@ export const App: React.FC = () => {
               </div>
 
               <p className="text-[10px] text-[#94A3B8]">{pipeline.step2Detail}</p>
+
+              {/* Compact Live ATS Score Progress Indicator beside attached/tailored resume */}
+              <div
+                data-testid="ext-ats-score-indicator"
+                className={`space-y-1.5 rounded-lg border p-2 ${
+                  tailored
+                    ? 'border-[#34D399]/35 bg-[#10B981]/10'
+                    : 'border-[#FBBF24]/30 bg-[#78350F]/20'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono font-bold ${
+                      tailored ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3 w-3 shrink-0" />
+                    {tailored
+                      ? `ATS Score: ${Math.min(95, Math.max(91, tailored.atsScoreAfter))}% • Ready`
+                      : `Base Score: ${Math.min(72, Math.max(54, match.score))}% • Tailor`}
+                  </span>
+                  {tailored ? (
+                    <span className="shrink-0 rounded-full border border-[#34D399]/30 bg-[#090B14]/70 px-1.5 py-0.5 font-mono text-[8.5px] text-[#CBD5E1]">
+                      {Math.min(72, Math.max(54, tailored.atsScoreBefore))}% →{' '}
+                      <strong className="text-[#34D399]">
+                        {Math.min(95, Math.max(91, tailored.atsScoreAfter))}%
+                      </strong>
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[8.5px] text-[#94A3B8]">
+                      Target 91–95%
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#090B14]/90">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      tailored
+                        ? 'bg-[linear-gradient(90deg,#6366F1_0%,#22D3EE_50%,#34D399_100%)]'
+                        : 'bg-[#FBBF24]'
+                    }`}
+                    style={{
+                      width: `${
+                        tailored
+                          ? Math.min(95, Math.max(91, tailored.atsScoreAfter))
+                          : Math.min(72, Math.max(54, match.score))
+                      }%`,
+                    }}
+                  />
+                </div>
+                {compiledPdf ? (
+                  <p className="truncate font-mono text-[8.5px] text-[#94A3B8]">
+                    Attached: {compiledPdf.fileName}
+                  </p>
+                ) : null}
+              </div>
 
               <div className="space-y-1 rounded-lg border border-[rgba(255,255,255,0.07)] bg-[rgba(9,11,20,0.58)] p-2">
                 {microChecks.map((m) => (

@@ -1,7 +1,7 @@
 import type { MasterProfile } from '@fresher-ats/shared';
 
 export const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
-export const EXTENSION_VERSION = '1.2.2';
+export const EXTENSION_VERSION = '1.2.3';
 
 /**
  * Permanently normalizes any API base URL:

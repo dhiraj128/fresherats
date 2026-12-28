@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Script from 'next/script';
 import {
@@ -16,12 +16,15 @@ import {
   PLAN_CATALOG,
   TRIAL_SUBLINE_TEXT,
   getPlanDisplayName,
+  getRollingOfferWindow,
   type PlanDefinition,
+  type RollingOfferWindow,
 } from '@fresher-ats/shared';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/components/AuthProvider';
 import { ReferralCard } from '@/components/ReferralCard';
+import { StudentReviewsSection } from '@/components/StudentReviewsSection';
 
 interface RazorpayResponse {
   razorpay_order_id: string;
@@ -39,6 +42,15 @@ function PricingContent() {
   const { user, plan: activePlan, isPaid, signInWithGoogle, refreshProfileMeta } = useAuth();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
+  const [offerWindow, setOfferWindow] = useState<RollingOfferWindow | null>(null);
+
+  useEffect(() => {
+    setOfferWindow(getRollingOfferWindow());
+    const id = window.setInterval(() => {
+      setOfferWindow(getRollingOfferWindow());
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const isLegacyPaid =
     isPaid && !PLAN_CATALOG.some((p) => p.id === activePlan);
@@ -138,20 +150,29 @@ function PricingContent() {
     <div className="relative z-10 mx-auto max-w-6xl px-4 pb-20 pt-8 sm:px-6 sm:pt-10">
       <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
 
-      {/* Top Offer Banner */}
+      {/* Top Rolling Evergreen Offer Banner */}
       <div
         data-testid="offer-banner"
-        className="mx-auto mb-8 flex max-w-3xl flex-wrap items-center justify-center gap-2 rounded-full border border-[rgba(34,211,238,0.4)] bg-[linear-gradient(90deg,rgba(79,70,229,0.28),rgba(6,182,212,0.2),rgba(16,185,129,0.18))] px-5 py-2 text-center text-xs font-semibold text-[#F8FAFC] shadow-[0_0_28px_-8px_rgba(34,211,238,0.45)]"
+        className="mx-auto mb-8 flex max-w-4xl flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-full border border-[rgba(34,211,238,0.4)] bg-[linear-gradient(90deg,rgba(79,70,229,0.28),rgba(6,182,212,0.2),rgba(16,185,129,0.18))] px-5 py-2 text-center text-xs font-semibold text-[#F8FAFC] shadow-[0_0_28px_-8px_rgba(34,211,238,0.45)]"
       >
         <Tag className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
         <span>{OFFER_BANNER_TEXT}</span>
+        {offerWindow ? (
+          <span
+            data-testid="offer-countdown"
+            className="shrink-0 whitespace-nowrap rounded-full border border-[#34D399]/35 bg-[#090B14]/65 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#34D399]"
+          >
+            {offerWindow.daysLeft}d {String(offerWindow.hoursLeft).padStart(2, '0')}h{' '}
+            {String(offerWindow.minutesLeft).padStart(2, '0')}m left
+          </span>
+        ) : null}
       </div>
 
       {/* Pricing Header */}
       <div className="mx-auto mb-10 max-w-3xl text-center">
         <h1 className="font-heading text-3xl font-extrabold text-[#F8FAFC] sm:text-4xl">
           Simple, student-first pricing —{' '}
-          <span className="brand-gradient-text">zero auto-debit</span>
+          <span className="brand-gradient-text whitespace-nowrap">zero auto-debit</span>
         </h1>
         <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[#CBD5E1]">
           {TRIAL_SUBLINE_TEXT}
@@ -282,6 +303,11 @@ function PricingContent() {
             </div>
           );
         })}
+      </div>
+
+      {/* Student Reviews & Feedback (directly below the 3 pricing cards, above ReferralCard) */}
+      <div className="mb-10">
+        <StudentReviewsSection id="pricing-student-reviews" />
       </div>
 
       {/* Give 3, Get 3 Referral Card */}

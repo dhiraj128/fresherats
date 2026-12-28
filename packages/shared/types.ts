@@ -49,10 +49,19 @@ export interface MasterProfile {
   };
 }
 
+export interface AtsScoreBreakdown {
+  keywordMatch: number;
+  impactAndVerbs: number;
+  atsFormatting: number;
+  roleAlignment: number;
+}
+
 export interface TailoredResume {
   targetRoleTitle?: string;
   atsScoreBefore: number;
   atsScoreAfter: number;
+  atsBreakdownBefore?: AtsScoreBreakdown;
+  atsBreakdownAfter?: AtsScoreBreakdown;
   matchedKeywords: string[];
   missingSkills: string[];
   summary: string;
@@ -499,11 +508,54 @@ export interface ProfileRecord {
   updated_at: string;
 }
 
+export interface RollingOfferWindow {
+  daysLeft: number;
+  hoursLeft: number;
+  minutesLeft: number;
+  windowEndIso: string;
+}
+
+/**
+ * Computes a rolling 30-day evergreen offer cycle anchored to a fixed UTC epoch.
+ * Always resets seamlessly so the offer window never appears expired.
+ */
+export function getRollingOfferWindow(nowMs: number = Date.now()): RollingOfferWindow {
+  const EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const CYCLE_MS = 30 * 24 * 60 * 60 * 1000;
+  const elapsed = ((nowMs - EPOCH_MS) % CYCLE_MS + CYCLE_MS) % CYCLE_MS;
+  const remainingMs = CYCLE_MS - elapsed;
+  const effectiveRemaining = remainingMs > 60_000 ? remainingMs : CYCLE_MS;
+  const daysLeft = Math.floor(effectiveRemaining / (24 * 60 * 60 * 1000));
+  const hoursLeft = Math.floor(
+    (effectiveRemaining % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000)
+  );
+  const minutesLeft = Math.floor((effectiveRemaining % (60 * 60 * 1000)) / (60 * 1000));
+  return {
+    daysLeft: Math.max(1, daysLeft),
+    hoursLeft,
+    minutesLeft,
+    windowEndIso: new Date(nowMs + effectiveRemaining).toISOString(),
+  };
+}
+
+export interface StudentReview {
+  id: string;
+  user_id?: string | null;
+  display_name: string;
+  role_tag: string;
+  rating: number;
+  comment: string;
+  created_label: string;
+  is_approved?: boolean;
+  created_at: string;
+}
+
 export interface AtsScoreResult {
   score: number;
   matchedKeywords: string[];
   missingSkills: string[];
   jdKeywords: string[];
+  breakdown?: AtsScoreBreakdown;
 }
 
 export const EMPTY_MASTER_PROFILE: MasterProfile = {

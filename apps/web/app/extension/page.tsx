@@ -192,11 +192,11 @@ export default function ExtensionConnectPage() {
           return;
         }
 
-        setExtVersion(typeof resp.version === 'string' ? resp.version : '1.2.2');
+        setExtVersion(typeof resp.version === 'string' ? resp.version : '1.2.3');
         if (!user && isConfigured) {
           setHandshake('installed_signed_out');
           setStatusDetail(
-            `Extension v${resp.version ?? '1.2.2'} detected via live PONG. Sign in with Google to sync your session & Master Profile.`
+            `Extension v${resp.version ?? '1.2.3'} detected via live PONG. Sign in with Google to sync your session & Master Profile.`
           );
           return;
         }
@@ -210,14 +210,14 @@ export default function ExtensionConnectPage() {
         if (resp.hasSession && resp.hasProfile) {
           setHandshake('connected_synced');
           setStatusDetail(
-            `Connected & Synced with Extension v${resp.version ?? '1.2.2'} (${String(
+            `Connected & Synced with Extension v${resp.version ?? '1.2.3'} (${String(
               resp.userEmail || user?.email || 'active session'
             )}).`
           );
         } else {
           setHandshake('installed_signed_out');
           setStatusDetail(
-            `Extension v${resp.version ?? '1.2.2'} detected via live PONG. Click "Sync Session & Profile" below to pair.`
+            `Extension v${resp.version ?? '1.2.3'} detected via live PONG. Click "Sync Session & Profile" below to pair.`
           );
         }
       });
