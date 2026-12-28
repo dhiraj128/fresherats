@@ -1,6 +1,7 @@
 import React from 'react';
 import type { JobListItem } from '@fresher-ats/shared';
 import { JobBoardClient } from '@/components/JobBoardClient';
+import { loadApprovedStudentReviews } from '@/lib/reviews';
 import { SAMPLE_JOBS } from '@/lib/sample-data';
 import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
 
@@ -46,6 +47,8 @@ export default async function JobsPage() {
     }
   }
 
+  const reviewData = await loadApprovedStudentReviews();
+
   return (
     <JobBoardClient
       initialJobs={initialJobs}
@@ -53,6 +56,9 @@ export default async function JobsPage() {
       initialTrapCount={trapCount}
       initialHasMore={initialJobs.length < totalMatching}
       dataSource={dataSource}
+      initialReviews={reviewData.reviews}
+      initialReviewCount={reviewData.count}
+      initialAvgRating={reviewData.averageRating}
     />
   );
 }

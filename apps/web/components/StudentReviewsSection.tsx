@@ -22,6 +22,9 @@ const INITIAL_VISIBLE = 10;
 
 interface StudentReviewsSectionProps {
   id?: string;
+  initialReviews?: StudentReview[];
+  initialCount?: number;
+  initialAverageRating?: number;
 }
 
 function initialsOf(name: string): string {
@@ -34,12 +37,20 @@ function initialsOf(name: string): string {
     .toUpperCase();
 }
 
-export function StudentReviewsSection({ id = 'student-reviews' }: StudentReviewsSectionProps) {
+export function StudentReviewsSection({
+  id = 'student-reviews',
+  initialReviews,
+  initialCount,
+  initialAverageRating,
+}: StudentReviewsSectionProps) {
+  const hasInitial = Array.isArray(initialReviews) && initialReviews.length > 0;
   const { user, signInWithGoogle, isConfigured } = useAuth();
-  const [reviews, setReviews] = useState<StudentReview[]>([]);
-  const [avgRating, setAvgRating] = useState<number>(4.9);
-  const [totalCount, setTotalCount] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [reviews, setReviews] = useState<StudentReview[]>(initialReviews ?? []);
+  const [avgRating, setAvgRating] = useState<number>(initialAverageRating ?? 4.9);
+  const [totalCount, setTotalCount] = useState<number>(
+    initialCount ?? initialReviews?.length ?? 0
+  );
+  const [loading, setLoading] = useState<boolean>(!hasInitial);
   const [expanded, setExpanded] = useState<boolean>(false);
 
   // Modal state

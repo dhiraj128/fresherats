@@ -11,7 +11,7 @@ import {
   Puzzle,
   Loader2,
 } from 'lucide-react';
-import type { JobListItem } from '@fresher-ats/shared';
+import type { JobListItem, StudentReview } from '@fresher-ats/shared';
 import { Button } from '@/components/ui/button';
 import { FilterSidebar, type JobFilters } from '@/components/FilterSidebar';
 import { JobCard, JobCardSkeleton } from '@/components/JobCard';
@@ -24,6 +24,9 @@ interface JobBoardClientProps {
   initialTrapCount: number;
   initialHasMore: boolean;
   dataSource: 'supabase' | 'local';
+  initialReviews?: StudentReview[];
+  initialReviewCount?: number;
+  initialAvgRating?: number;
 }
 
 const DEFAULT_FILTERS: JobFilters = {
@@ -43,6 +46,9 @@ export function JobBoardClient({
   initialTrapCount,
   initialHasMore,
   dataSource,
+  initialReviews,
+  initialReviewCount,
+  initialAvgRating,
 }: JobBoardClientProps) {
   const [query, setQuery] = useState('');
   const [heroLocation, setHeroLocation] = useState('All');
@@ -405,7 +411,12 @@ export function JobBoardClient({
       </div>
 
       {/* Student Reviews & Feedback (below full job grid, outside left Filter sidebar) */}
-      <StudentReviewsSection id="home-student-reviews" />
+      <StudentReviewsSection
+        id="home-student-reviews"
+        initialReviews={initialReviews}
+        initialCount={initialReviewCount}
+        initialAverageRating={initialAvgRating}
+      />
 
       {/* Mobile Bottom-Sheet Filter Drawer */}
       {mobileFiltersOpen ? (
