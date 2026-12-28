@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import type { PlanType, TrialStatus } from '@fresher-ats/shared';
 import { createSupabaseBrowserClient, isSupabaseConfigured } from '@/lib/supabase-browser';
 import { UpgradeModal } from '@/components/UpgradeModal';
+import { AuthModal } from '@/components/AuthModal';
 
 export interface AuthUser {
   id: string;
@@ -20,6 +21,11 @@ interface UpgradeModalState {
   message?: string | null;
 }
 
+interface AuthModalState {
+  open: boolean;
+  nextPath?: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
@@ -32,12 +38,15 @@ interface AuthContextValue {
   totalReferrals: number;
   isConfigured: boolean;
   signInWithGoogle: (nextPath?: string) => Promise<void>;
+  signInWithPassword: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
   setCreditsRemaining: (count: number) => void;
   setTrial: (trial: TrialStatus | null) => void;
   refreshProfileMeta: () => Promise<void>;
   openUpgradeModal: (opts?: { reason?: string | null; message?: string | null }) => void;
   closeUpgradeModal: () => void;
+  openAuthModal: (nextPath?: string) => void;
+  closeAuthModal: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -63,6 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [totalReferrals, setTotalReferrals] = useState<number>(0);
   const [upgradeModal, setUpgradeModal] = useState<UpgradeModalState>({ open: false });
+  const [authModal, setAuthModal] = useState<AuthModalState>({ open: false });
 
   useEffect(() => {
     if (!configured) {
@@ -162,6 +172,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUpgradeModal((prev) => ({ ...prev, open: false }));
   }, []);
 
+  const openAuthModal = useCallback((nextPath?: string) => {
+    setAuthModal({ open: true, nextPath });
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModal((prev) => ({ ...prev, open: false }));
+  }, []);
+
+  const signInWithPassword = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!configured) {
+        setUser(LOCAL_DEMO_USER);
+        return { ok: true };
+      }
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase) {
+        return { ok: false, error: 'Authentication service is unavailable.' };
+      }
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      if (data.session?.user) {
+        const u = data.session.user;
+        setUser({
+          id: u.id,
+          email: u.email ?? '',
+          fullName:
+            (u.user_metadata?.full_name as string | undefined) ??
+            (u.user_metadata?.name as string | undefined) ??
+            'Candidate',
+          avatarUrl: (u.user_metadata?.avatar_url as string | undefined) ?? null,
+          accessToken: data.session.access_token,
+          mode: 'supabase',
+        });
+      }
+      return { ok: true };
+    },
+    [configured]
+  );
+
   const signInWithGoogle = async (nextPath?: string) => {
     if (!configured) {
       setUser(LOCAL_DEMO_USER);
@@ -211,12 +265,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         totalReferrals,
         isConfigured: configured,
         signInWithGoogle,
+        signInWithPassword,
         signOut,
         setCreditsRemaining,
         setTrial,
         refreshProfileMeta,
         openUpgradeModal,
         closeUpgradeModal,
+        openAuthModal,
+        closeAuthModal,
       }}
     >
       {children}
@@ -225,6 +282,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         reason={upgradeModal.reason}
         message={upgradeModal.message}
         onClose={closeUpgradeModal}
+      />
+      <AuthModal
+        open={authModal.open}
+        nextPath={authModal.nextPath}
+        onClose={closeAuthModal}
       />
     </AuthContext.Provider>
   );

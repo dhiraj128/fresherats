@@ -16,7 +16,7 @@ function isRazorpayConfigured(): boolean {
 export async function POST(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Please sign in with Google first.' }, { status: 401 });
+    return NextResponse.json({ error: 'Please sign in first.' }, { status: 401 });
   }
 
   let body: { plan?: string };

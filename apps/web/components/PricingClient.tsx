@@ -51,7 +51,7 @@ export function PricingClient({
   initialReviewCount,
   initialAvgRating,
 }: PricingClientProps) {
-  const { user, plan: activePlan, isPaid, signInWithGoogle, refreshProfileMeta } = useAuth();
+  const { user, plan: activePlan, isPaid, openAuthModal, refreshProfileMeta } = useAuth();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
   const [offerWindow, setOfferWindow] = useState<RollingOfferWindow>(initialOfferWindow);
@@ -71,7 +71,7 @@ export function PricingClient({
     setNotice(null);
 
     if (!user) {
-      await signInWithGoogle(`/pricing?plan=${plan.id}`);
+      openAuthModal(`/pricing?plan=${plan.id}`);
       return;
     }
 

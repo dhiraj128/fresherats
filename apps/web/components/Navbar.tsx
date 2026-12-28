@@ -28,7 +28,7 @@ export function Navbar() {
     plan,
     isPaid,
     trial,
-    signInWithGoogle,
+    openAuthModal,
     signOut,
     isConfigured,
   } = useAuth();
@@ -224,10 +224,11 @@ export function Navbar() {
             <Button
               variant="gradient"
               size="sm"
+              data-testid="nav-sign-in-btn"
               className="shrink-0 whitespace-nowrap"
-              onClick={() => void signInWithGoogle()}
+              onClick={() => openAuthModal()}
             >
-              Sign in with Google
+              Sign In
             </Button>
           )}
         </div>
