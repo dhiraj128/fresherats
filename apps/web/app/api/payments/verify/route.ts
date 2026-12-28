@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { PLAN_CATALOG } from '@fresher-ats/shared';
+import { getPlanDefinition } from '@fresher-ats/shared';
 import { createSupabaseAdminClient, resolveAuthContext } from '@/lib/supabase-server';
 
 export async function POST(request: Request) {
@@ -94,7 +94,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const planDef = PLAN_CATALOG.find((p) => p.id === trustedPlan && p.id !== 'free');
+    const planDef = getPlanDefinition(trustedPlan);
     if (!planDef) {
       return NextResponse.json({ error: 'Invalid plan on payment order.' }, { status: 400 });
     }
@@ -156,7 +156,7 @@ export async function POST(request: Request) {
   }
 
   // Local fallback mode
-  const fallbackDef = PLAN_CATALOG.find((p) => p.id === body.plan && p.id !== 'free');
+  const fallbackDef = getPlanDefinition(body.plan);
   if (!fallbackDef) {
     return NextResponse.json({ error: 'Invalid plan.' }, { status: 400 });
   }

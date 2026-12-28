@@ -412,13 +412,13 @@ export default function ExtensionConnectPage() {
         <div className="flex flex-col justify-between rounded-xl border border-[rgba(99,102,241,0.3)] bg-[rgba(9,11,20,0.6)] p-5">
           <div>
             <p className="font-mono text-[11px] uppercase tracking-wider text-[#A78BFA]">
-              Simple Student Pricing
+              Placement Season Offer — 50% OFF
             </p>
             <p className="mt-1 font-heading text-xl font-bold text-[#F8FAFC]">
-              Free Starter • Apply Pass ₹149/mo
+              14-Day Free Trial • Plans from ₹99
             </p>
             <p className="mt-1 text-xs text-[#94A3B8]">
-              Unlimited job board + 3 lifetime free AI tailored resumes. Placement Season Pass at ₹399 (3 months, no auto-debit).
+              Includes 3 AI Tailored Resumes &amp; 3 Auto-Applies free. Lock in 50% OFF: Starter Pack (₹99), Pro Apply (₹299), or Placement Complete (₹599).
             </p>
           </div>
           <Button asChild variant="outline" size="sm" className="mt-4 w-fit">

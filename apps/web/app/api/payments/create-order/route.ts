@@ -26,12 +26,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
   }
 
-  const planDef = PLAN_CATALOG.find(
-    (p) => p.id === body.plan && p.id !== 'free'
-  );
+  const planDef = PLAN_CATALOG.find((p) => p.id === body.plan);
   if (!planDef) {
     return NextResponse.json(
-      { error: 'Select a valid paid plan (apply_pass, placement_season, or placement_complete).' },
+      { error: 'Select a valid paid plan (starter, pro_apply, or placement_complete).' },
       { status: 400 }
     );
   }

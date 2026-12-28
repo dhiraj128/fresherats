@@ -1,21 +1,21 @@
 import {
-  EMPTY_MASTER_PROFILE,
-  isPaidPlan,
+  computeTrialStatus,
   type Job,
-  type MasterProfile,
-  type PlanType,
 } from '@fresher-ats/shared';
 import { corsJson, corsPreflight } from '@/lib/cors';
 import { createSupabaseAdminClient, resolveAuthContext } from '@/lib/supabase-server';
 import {
   addLocalApplication,
-  decrementLocalFreeCredit,
-  getLocalProfile,
-  incrementLocalFreeCredit,
   recordLocalUsage,
 } from '@/lib/local-store';
 import { SAMPLE_JOBS } from '@/lib/sample-data';
 import { tailorResumeWithZeroHallucination } from '@/lib/llm';
+import {
+  buildTrialLimitResponse,
+  consumeUsageAtomically,
+  loadUserEntitlements,
+  refundUsageLog,
+} from '@/lib/trial';
 
 export async function OPTIONS(request: Request) {
   return corsPreflight(request);
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
   let applyUrl = body.applyUrl?.trim() || 'https://fresherats.app/custom';
   let jdText = body.jdText?.trim() || '';
   let extraSkills = body.extractedSkills || [];
-  let jobId: string | null = body.jobId ?? null;
+  const jobId: string | null = body.jobId ?? null;
 
   if (jobId) {
     if (auth.mode === 'supabase' && auth.supabase) {
@@ -84,57 +84,63 @@ export async function POST(request: Request) {
     );
   }
 
-  let profile: MasterProfile = EMPTY_MASTER_PROFILE;
-  let plan: PlanType = 'free';
-  let planExpiresAt: string | null = null;
-  let paid = false;
-  let reservedCredit = false;
-  let freeCreditsRemaining = 3;
+  const ent = await loadUserEntitlements(auth);
+  const { profile, isPaid, planWindowStart, referralBonusAwarded, totalReferrals } = ent;
+  let currentTrial = ent.trial;
+  let freeCreditsRemaining = ent.freeCreditsRemaining;
+  let reservedLogId: string | null = null;
+  let usedCountAfter = currentTrial.resumesUsed;
 
-  const QUOTA_MSG =
-    'You have used all 3 lifetime free tailored resumes. Invite a friend (Give 3, Get 3) or upgrade to Apply Pass (₹149/mo) / Placement Season Pass (₹399).';
+  // 1. Block immediately if non-paid 14-day trial expired
+  if (!isPaid && currentTrial.isExpired) {
+    return buildTrialLimitResponse(request, 'trial_expired', currentTrial);
+  }
 
+  // 2. Enforce resume limit atomically BEFORE calling Gemini to prevent concurrent bypass
   if (auth.mode === 'local' || !auth.supabase) {
-    const localProf = getLocalProfile();
-    profile = localProf.master_profile;
-    plan = localProf.plan;
-    planExpiresAt = localProf.plan_expires_at;
-    paid = isPaidPlan(plan, planExpiresAt);
-    freeCreditsRemaining = localProf.free_credits_remaining ?? 3;
-    if (!paid) {
-      if (freeCreditsRemaining <= 0) {
-        return corsJson(request, { error: QUOTA_MSG, quotaExceeded: true }, { status: 429 });
+    if (!isPaid || currentTrial.resumeLimit !== null) {
+      if (currentTrial.resumeLimit !== null && currentTrial.resumesUsed >= currentTrial.resumeLimit) {
+        return buildTrialLimitResponse(
+          request,
+          isPaid ? 'plan_limit' : 'resume_limit',
+          currentTrial
+        );
       }
-      freeCreditsRemaining = decrementLocalFreeCredit();
-      reservedCredit = true;
     }
   } else {
-    const { data: profRow } = await auth.supabase
-      .from('profiles')
-      .select('master_profile, plan, plan_expires_at, free_credits_remaining')
-      .eq('user_id', auth.userId)
-      .maybeSingle();
-
-    plan = (profRow?.plan as PlanType | undefined) ?? 'free';
-    planExpiresAt = (profRow?.plan_expires_at as string | null | undefined) ?? null;
-    paid = isPaidPlan(plan, planExpiresAt);
-    profile = (profRow?.master_profile as MasterProfile) || EMPTY_MASTER_PROFILE;
-
-    // Atomic credit reservation BEFORE calling Gemini to prevent concurrent free-quota bypass
-    if (!paid) {
-      const admin = createSupabaseAdminClient() ?? auth.supabase;
-      const { data: decremented, error: decErr } = await admin.rpc(
-        'decrement_free_credit',
-        { p_user_id: auth.userId }
+    try {
+      const consumed = await consumeUsageAtomically({
+        auth,
+        action: 'tailor',
+        limit: currentTrial.resumeLimit,
+        since: planWindowStart,
+        jobId,
+      });
+      if (!consumed.allowed) {
+        const reason = isPaid ? 'plan_limit' : 'resume_limit';
+        return buildTrialLimitResponse(request, reason, currentTrial);
+      }
+      reservedLogId = consumed.logId;
+      usedCountAfter = consumed.usedCount;
+      const bonusCredits = (referralBonusAwarded ? 3 : 0) + Math.max(0, totalReferrals) * 3;
+      currentTrial = computeTrialStatus({
+        createdAt: ent.createdAt,
+        plan: ent.plan,
+        planExpiresAt: ent.planExpiresAt,
+        resumesUsed: usedCountAfter,
+        autoAppliesUsed: currentTrial.autoAppliesUsed,
+        bonusResumeCredits: bonusCredits,
+      });
+      freeCreditsRemaining =
+        currentTrial.resumeLimit !== null
+          ? Math.max(0, currentTrial.resumeLimit - usedCountAfter)
+          : 999;
+    } catch (err) {
+      return corsJson(
+        request,
+        { error: err instanceof Error ? err.message : 'Quota check failed.' },
+        { status: 500 }
       );
-      if (decErr) {
-        return corsJson(request, { error: decErr.message }, { status: 500 });
-      }
-      if (typeof decremented !== 'number') {
-        return corsJson(request, { error: QUOTA_MSG, quotaExceeded: true }, { status: 429 });
-      }
-      freeCreditsRemaining = decremented;
-      reservedCredit = true;
     }
   }
 
@@ -148,28 +154,8 @@ export async function POST(request: Request) {
       extraSkills,
     });
   } catch (err) {
-    // Refund reserved credit if tailoring throws
-    if (reservedCredit) {
-      if (auth.mode === 'local' || !auth.supabase) {
-        incrementLocalFreeCredit();
-      } else {
-        const admin = createSupabaseAdminClient() ?? auth.supabase;
-        const { data: cur } = await admin
-          .from('profiles')
-          .select('free_credits_remaining')
-          .eq('user_id', auth.userId)
-          .maybeSingle();
-        const curVal =
-          typeof cur?.free_credits_remaining === 'number' ? cur.free_credits_remaining : 0;
-        await admin
-          .from('profiles')
-          .update({
-            free_credits_remaining: curVal + 1,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('user_id', auth.userId);
-      }
-    }
+    // Refund reserved usage_logs row on LLM failure so no trial credit is leaked
+    await refundUsageLog(reservedLogId);
     return corsJson(
       request,
       { error: err instanceof Error ? err.message : 'Resume tailoring failed.' },
@@ -189,6 +175,20 @@ export async function POST(request: Request) {
       tailored,
     });
     recordLocalUsage('tailor', jobId);
+    usedCountAfter = currentTrial.resumesUsed + 1;
+    const bonusCredits = (referralBonusAwarded ? 3 : 0) + Math.max(0, totalReferrals) * 3;
+    currentTrial = computeTrialStatus({
+      createdAt: ent.createdAt,
+      plan: ent.plan,
+      planExpiresAt: ent.planExpiresAt,
+      resumesUsed: usedCountAfter,
+      autoAppliesUsed: currentTrial.autoAppliesUsed,
+      bonusResumeCredits: bonusCredits,
+    });
+    freeCreditsRemaining =
+      currentTrial.resumeLimit !== null
+        ? Math.max(0, currentTrial.resumeLimit - usedCountAfter)
+        : 999;
     applicationId = saved.id;
   } else {
     const { data: inserted } = await auth.supabase
@@ -208,19 +208,26 @@ export async function POST(request: Request) {
       .select('id')
       .single();
 
-    await auth.supabase.from('usage_logs').insert({
-      user_id: auth.userId,
-      action: 'tailor',
-      job_id: jobId,
-    });
+    if (!isPaid) {
+      const admin = createSupabaseAdminClient() ?? auth.supabase;
+      await admin
+        .from('profiles')
+        .update({
+          free_credits_remaining: freeCreditsRemaining,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', auth.userId);
+    }
+
     applicationId = inserted?.id ?? null;
   }
 
   return corsJson(request, {
     tailored,
     applicationId,
-    freeCreditsRemaining: paid ? 999 : freeCreditsRemaining,
-    isPaid: paid,
+    freeCreditsRemaining,
+    isPaid,
     usedFallback,
+    trial: currentTrial,
   });
 }

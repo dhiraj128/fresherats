@@ -35,7 +35,15 @@ const STATUS_OPTIONS: Array<{ value: ApplicationStatus; label: string }> = [
 ];
 
 export function ApplicationsClient() {
-  const { user, loading: authLoading, isConfigured, signInWithGoogle } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    isConfigured,
+    signInWithGoogle,
+    setTrial,
+    openUpgradeModal,
+    refreshProfileMeta,
+  } = useAuth();
   const [apps, setApps] = useState<ApplicationRecord[]>([]);
   const [profile, setProfile] = useState<MasterProfile>(EMPTY_MASTER_PROFILE);
   const [loading, setLoading] = useState(true);
@@ -57,10 +65,11 @@ export function ApplicationsClient() {
     ])
       .then(([appRes, profRes]) => {
         setApps((appRes.applications ?? []) as ApplicationRecord[]);
+        if (appRes?.trial) setTrial(appRes.trial);
         if (profRes?.profile) setProfile(profRes.profile as MasterProfile);
       })
       .finally(() => setLoading(false));
-  }, [authLoading, isConfigured, user]);
+  }, [authLoading, isConfigured, user, setTrial]);
 
   const handleStatusChange = async (id: string, status: ApplicationStatus) => {
     setUpdatingId(id);
@@ -70,10 +79,19 @@ export function ApplicationsClient() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, status }),
       });
+      const data = await res.json().catch(() => null);
       if (res.ok) {
         setApps((prev) =>
           prev.map((item) => (item.id === id ? { ...item, status } : item))
         );
+        if (data?.trial) setTrial(data.trial);
+      } else if (res.status === 403 && data?.code === 'TRIAL_LIMIT_REACHED') {
+        if (data?.trial) setTrial(data.trial);
+        openUpgradeModal({
+          reason: data.reason,
+          message: data.error,
+        });
+        void refreshProfileMeta();
       }
     } finally {
       setUpdatingId(null);
@@ -107,7 +125,7 @@ export function ApplicationsClient() {
       if (res.status === 403 && data?.locked) {
         setPrepLockedMsg(
           data.error ||
-            'Role Interview Prep Kit is included in Placement Complete (₹599 one-time for 3 months).'
+            'Full 5-Tab AI Interview Prep Kit is included in Placement Complete (₹599 — 50% OFF ₹1,199, one-time for 3 months).'
         );
       } else if (res.ok && data?.prepKit) {
         setPrepKit(data.prepKit as InterviewPrepKit);

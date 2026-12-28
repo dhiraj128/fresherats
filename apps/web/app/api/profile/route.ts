@@ -1,17 +1,8 @@
-import crypto from 'node:crypto';
-import {
-  EMPTY_MASTER_PROFILE,
-  isPaidPlan,
-  type MasterProfile,
-  type PlanType,
-} from '@fresher-ats/shared';
+import type { MasterProfile } from '@fresher-ats/shared';
 import { corsJson, corsPreflight } from '@/lib/cors';
 import { createSupabaseAdminClient, resolveAuthContext } from '@/lib/supabase-server';
-import { getLocalProfile, saveLocalProfile } from '@/lib/local-store';
-
-function makeReferralCode(userId: string): string {
-  return `FA-${crypto.createHash('md5').update(userId).digest('hex').slice(0, 8).toUpperCase()}`;
-}
+import { saveLocalProfile } from '@/lib/local-store';
+import { loadUserEntitlements, makeReferralCode } from '@/lib/trial';
 
 export async function OPTIONS(request: Request) {
   return corsPreflight(request);
@@ -23,52 +14,19 @@ export async function GET(request: Request) {
     return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
-  if (auth.mode === 'local' || !auth.supabase) {
-    const profile = getLocalProfile();
-    const paid = isPaidPlan(profile.plan, profile.plan_expires_at);
-    return corsJson(request, {
-      profile: profile.master_profile,
-      plan: profile.plan,
-      planExpiresAt: profile.plan_expires_at,
-      isPaid: paid,
-      freeCreditsRemaining: profile.free_credits_remaining ?? 3,
-      referralCode: profile.referral_code ?? 'FA-DEMO2026',
-      totalReferrals: profile.total_referrals ?? 0,
-      mode: 'local',
-    });
-  }
-
-  const { data: row } = await auth.supabase
-    .from('profiles')
-    .select('*')
-    .eq('user_id', auth.userId)
-    .maybeSingle();
-
-  const plan = (row?.plan as PlanType | undefined) ?? 'free';
-  const planExpiresAt = (row?.plan_expires_at as string | null | undefined) ?? null;
-  const freeCreditsRemaining =
-    typeof row?.free_credits_remaining === 'number'
-      ? row.free_credits_remaining
-      : 3;
-  const referralCode =
-    (row?.referral_code as string | undefined) || makeReferralCode(auth.userId);
-  const totalReferrals =
-    typeof row?.total_referrals === 'number' ? row.total_referrals : 0;
-
-  const masterProfile = (row?.master_profile &&
-  Object.keys(row.master_profile).length > 0
-    ? row.master_profile
-    : EMPTY_MASTER_PROFILE) as MasterProfile;
+  const ent = await loadUserEntitlements(auth);
 
   return corsJson(request, {
-    profile: masterProfile,
-    plan,
-    planExpiresAt,
-    isPaid: isPaidPlan(plan, planExpiresAt),
-    freeCreditsRemaining,
-    referralCode,
-    totalReferrals,
-    mode: 'supabase',
+    profile: ent.profile,
+    plan: ent.plan,
+    planExpiresAt: ent.planExpiresAt,
+    isPaid: ent.isPaid,
+    freeCreditsRemaining: ent.freeCreditsRemaining,
+    referralCode: ent.referralCode,
+    totalReferrals: ent.totalReferrals,
+    createdAt: ent.createdAt,
+    trial: ent.trial,
+    mode: auth.mode,
   });
 }
 

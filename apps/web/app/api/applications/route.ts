@@ -1,10 +1,22 @@
-import type { ApplicationStatus } from '@fresher-ats/shared';
+import {
+  computeTrialStatus,
+  type ApplicationStatus,
+  type TailoredResume,
+} from '@fresher-ats/shared';
 import { corsJson, corsPreflight } from '@/lib/cors';
 import { resolveAuthContext } from '@/lib/supabase-server';
 import {
+  addLocalApplication,
   listLocalApplications,
+  recordLocalUsage,
   updateLocalApplicationStatus,
 } from '@/lib/local-store';
+import {
+  buildTrialLimitResponse,
+  consumeUsageAtomically,
+  loadUserEntitlements,
+  refundUsageLog,
+} from '@/lib/trial';
 
 const VALID_STATUSES = new Set<ApplicationStatus>([
   'saved',
@@ -25,9 +37,12 @@ export async function GET(request: Request) {
     return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
+  const ent = await loadUserEntitlements(auth);
+
   if (auth.mode === 'local' || !auth.supabase) {
     return corsJson(request, {
       applications: listLocalApplications(),
+      trial: ent.trial,
       mode: 'local',
     });
   }
@@ -44,10 +59,173 @@ export async function GET(request: Request) {
 
   return corsJson(request, {
     applications: data ?? [],
+    trial: ent.trial,
     mode: 'supabase',
   });
 }
 
+/**
+ * POST /api/applications
+ * Logs a direct/auto-apply application record and enforces the 14-day / 3 free auto-apply cap
+ * (or Starter Pack 25 auto-apply cap) strictly server-side via public.usage_logs.
+ */
+export async function POST(request: Request) {
+  const auth = await resolveAuthContext(request);
+  if (!auth) {
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
+  }
+
+  let body: {
+    jobId?: string | null;
+    companyName?: string;
+    jobTitle?: string;
+    applyUrl?: string;
+    status?: ApplicationStatus;
+    tailoredResume?: TailoredResume;
+  };
+  try {
+    body = await request.json();
+  } catch {
+    return corsJson(request, { error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  const status: ApplicationStatus =
+    body.status && VALID_STATUSES.has(body.status) ? body.status : 'applied';
+  const companyName = body.companyName?.trim() || 'Target Company';
+  const jobTitle = body.jobTitle?.trim() || 'Fresher Role';
+  const applyUrl = body.applyUrl?.trim() || 'https://fresherats.app';
+  const jobId = body.jobId ?? null;
+
+  const fallbackTailored: TailoredResume = body.tailoredResume ?? {
+    targetRoleTitle: jobTitle,
+    atsScoreBefore: 0,
+    atsScoreAfter: 0,
+    matchedKeywords: [],
+    missingSkills: [],
+    summary: '',
+    selectedExperience: [],
+    selectedProjects: [],
+    prioritizedSkills: { languages: [], frameworks: [], tools: [] },
+    coldEmailDraft: '',
+  };
+
+  const ent = await loadUserEntitlements(auth);
+  let currentTrial = ent.trial;
+  let reservedLogId: string | null = null;
+  const bonusCredits = (ent.referralBonusAwarded ? 3 : 0) + Math.max(0, ent.totalReferrals) * 3;
+
+  if (status === 'applied') {
+    if (!ent.isPaid && currentTrial.isExpired) {
+      return buildTrialLimitResponse(request, 'trial_expired', currentTrial);
+    }
+
+    if (auth.mode === 'local' || !auth.supabase) {
+      if (
+        currentTrial.autoApplyLimit !== null &&
+        currentTrial.autoAppliesUsed >= currentTrial.autoApplyLimit
+      ) {
+        return buildTrialLimitResponse(
+          request,
+          ent.isPaid ? 'plan_limit' : 'auto_apply_limit',
+          currentTrial
+        );
+      }
+      recordLocalUsage('auto_apply', jobId);
+      currentTrial = computeTrialStatus({
+        createdAt: ent.createdAt,
+        plan: ent.plan,
+        planExpiresAt: ent.planExpiresAt,
+        resumesUsed: currentTrial.resumesUsed,
+        autoAppliesUsed: currentTrial.autoAppliesUsed + 1,
+        bonusResumeCredits: bonusCredits,
+      });
+    } else {
+      try {
+        const consumed = await consumeUsageAtomically({
+          auth,
+          action: 'auto_apply',
+          limit: currentTrial.autoApplyLimit,
+          since: ent.planWindowStart,
+          jobId,
+        });
+        if (!consumed.allowed) {
+          return buildTrialLimitResponse(
+            request,
+            ent.isPaid ? 'plan_limit' : 'auto_apply_limit',
+            currentTrial
+          );
+        }
+        reservedLogId = consumed.logId;
+        currentTrial = computeTrialStatus({
+          createdAt: ent.createdAt,
+          plan: ent.plan,
+          planExpiresAt: ent.planExpiresAt,
+          resumesUsed: currentTrial.resumesUsed,
+          autoAppliesUsed: consumed.usedCount,
+          bonusResumeCredits: bonusCredits,
+        });
+      } catch (err) {
+        return corsJson(
+          request,
+          { error: err instanceof Error ? err.message : 'Auto-apply quota check failed.' },
+          { status: 500 }
+        );
+      }
+    }
+  }
+
+  if (auth.mode === 'local' || !auth.supabase) {
+    const saved = addLocalApplication({
+      jobId,
+      companyName,
+      jobTitle,
+      applyUrl,
+      tailored: fallbackTailored,
+    });
+    const updated =
+      status === 'saved' ? saved : (updateLocalApplicationStatus(saved.id, status) ?? saved);
+    return corsJson(
+      request,
+      { application: updated, trial: currentTrial, mode: 'local' },
+      { status: 201 }
+    );
+  }
+
+  const { data, error } = await auth.supabase
+    .from('applications')
+    .insert({
+      user_id: auth.userId,
+      job_id: jobId,
+      company_name: companyName,
+      job_title: jobTitle,
+      apply_url: applyUrl,
+      tailored_resume: fallbackTailored,
+      ats_score_before: fallbackTailored.atsScoreBefore,
+      ats_score_after: fallbackTailored.atsScoreAfter,
+      status,
+      cold_email_draft: fallbackTailored.coldEmailDraft || null,
+    })
+    .select('*')
+    .single();
+
+  if (error) {
+    await refundUsageLog(reservedLogId);
+    return corsJson(request, { error: error.message }, { status: 500 });
+  }
+
+  return corsJson(
+    request,
+    { application: data, trial: currentTrial, mode: 'supabase' },
+    { status: 201 }
+  );
+}
+
+/**
+ * PATCH /api/applications
+ * Preserves full compatibility with Chrome Extension v1.2.2 ("Mark Applied").
+ * When transitioning an application from 'saved' -> 'applied', enforces the
+ * 14-day / 3 free auto-apply cap (and Starter Pack 25 cap) strictly server-side.
+ */
 export async function PATCH(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
@@ -69,12 +247,98 @@ export async function PATCH(request: Request) {
     );
   }
 
+  const ent = await loadUserEntitlements(auth);
+  let currentTrial = ent.trial;
+  const bonusCredits = (ent.referralBonusAwarded ? 3 : 0) + Math.max(0, ent.totalReferrals) * 3;
+  let reservedLogId: string | null = null;
+
   if (auth.mode === 'local' || !auth.supabase) {
+    const existing = listLocalApplications().find((a) => a.id === body.id);
+    if (!existing) {
+      return corsJson(request, { error: 'Application not found' }, { status: 404 });
+    }
+    if (body.status === 'applied' && existing.status === 'saved') {
+      if (!ent.isPaid && currentTrial.isExpired) {
+        return buildTrialLimitResponse(request, 'trial_expired', currentTrial);
+      }
+      if (
+        currentTrial.autoApplyLimit !== null &&
+        currentTrial.autoAppliesUsed >= currentTrial.autoApplyLimit
+      ) {
+        return buildTrialLimitResponse(
+          request,
+          ent.isPaid ? 'plan_limit' : 'auto_apply_limit',
+          currentTrial
+        );
+      }
+      recordLocalUsage('auto_apply', existing.job_id);
+      currentTrial = computeTrialStatus({
+        createdAt: ent.createdAt,
+        plan: ent.plan,
+        planExpiresAt: ent.planExpiresAt,
+        resumesUsed: currentTrial.resumesUsed,
+        autoAppliesUsed: currentTrial.autoAppliesUsed + 1,
+        bonusResumeCredits: bonusCredits,
+      });
+    }
+
     const updated = updateLocalApplicationStatus(body.id, body.status);
     if (!updated) {
       return corsJson(request, { error: 'Application not found' }, { status: 404 });
     }
-    return corsJson(request, { application: updated, mode: 'local' });
+    return corsJson(request, { application: updated, trial: currentTrial, mode: 'local' });
+  }
+
+  const { data: existing, error: fetchErr } = await auth.supabase
+    .from('applications')
+    .select('id, status, job_id')
+    .eq('id', body.id)
+    .eq('user_id', auth.userId)
+    .maybeSingle();
+
+  if (fetchErr) {
+    return corsJson(request, { error: fetchErr.message }, { status: 500 });
+  }
+  if (!existing) {
+    return corsJson(request, { error: 'Application not found' }, { status: 404 });
+  }
+
+  if (body.status === 'applied' && existing.status === 'saved') {
+    if (!ent.isPaid && currentTrial.isExpired) {
+      return buildTrialLimitResponse(request, 'trial_expired', currentTrial);
+    }
+
+    try {
+      const consumed = await consumeUsageAtomically({
+        auth,
+        action: 'auto_apply',
+        limit: currentTrial.autoApplyLimit,
+        since: ent.planWindowStart,
+        jobId: (existing.job_id as string | null) ?? null,
+      });
+      if (!consumed.allowed) {
+        return buildTrialLimitResponse(
+          request,
+          ent.isPaid ? 'plan_limit' : 'auto_apply_limit',
+          currentTrial
+        );
+      }
+      reservedLogId = consumed.logId;
+      currentTrial = computeTrialStatus({
+        createdAt: ent.createdAt,
+        plan: ent.plan,
+        planExpiresAt: ent.planExpiresAt,
+        resumesUsed: currentTrial.resumesUsed,
+        autoAppliesUsed: consumed.usedCount,
+        bonusResumeCredits: bonusCredits,
+      });
+    } catch (err) {
+      return corsJson(
+        request,
+        { error: err instanceof Error ? err.message : 'Auto-apply quota check failed.' },
+        { status: 500 }
+      );
+    }
   }
 
   const { data, error } = await auth.supabase
@@ -89,8 +353,9 @@ export async function PATCH(request: Request) {
     .single();
 
   if (error) {
+    await refundUsageLog(reservedLogId);
     return corsJson(request, { error: error.message }, { status: 500 });
   }
 
-  return corsJson(request, { application: data, mode: 'supabase' });
+  return corsJson(request, { application: data, trial: currentTrial, mode: 'supabase' });
 }

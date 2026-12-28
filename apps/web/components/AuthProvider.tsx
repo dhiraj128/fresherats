@@ -1,8 +1,9 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { PlanType } from '@fresher-ats/shared';
+import type { PlanType, TrialStatus } from '@fresher-ats/shared';
 import { createSupabaseBrowserClient, isSupabaseConfigured } from '@/lib/supabase-browser';
+import { UpgradeModal } from '@/components/UpgradeModal';
 
 export interface AuthUser {
   id: string;
@@ -13,6 +14,12 @@ export interface AuthUser {
   mode: 'supabase' | 'local';
 }
 
+interface UpgradeModalState {
+  open: boolean;
+  reason?: string | null;
+  message?: string | null;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
@@ -20,13 +27,17 @@ interface AuthContextValue {
   plan: PlanType;
   planExpiresAt: string | null;
   isPaid: boolean;
+  trial: TrialStatus | null;
   referralCode: string | null;
   totalReferrals: number;
   isConfigured: boolean;
   signInWithGoogle: (nextPath?: string) => Promise<void>;
   signOut: () => Promise<void>;
   setCreditsRemaining: (count: number) => void;
+  setTrial: (trial: TrialStatus | null) => void;
   refreshProfileMeta: () => Promise<void>;
+  openUpgradeModal: (opts?: { reason?: string | null; message?: string | null }) => void;
+  closeUpgradeModal: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -48,8 +59,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [plan, setPlan] = useState<PlanType>('free');
   const [planExpiresAt, setPlanExpiresAt] = useState<string | null>(null);
   const [isPaid, setIsPaid] = useState<boolean>(false);
+  const [trial, setTrial] = useState<TrialStatus | null>(null);
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [totalReferrals, setTotalReferrals] = useState<number>(0);
+  const [upgradeModal, setUpgradeModal] = useState<UpgradeModalState>({ open: false });
 
   useEffect(() => {
     if (!configured) {
@@ -98,6 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       } else {
         setUser(null);
+        setTrial(null);
       }
     });
 
@@ -109,12 +123,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshProfileMeta = useCallback(async () => {
     if (!user) return;
     try {
-      const res = await fetch('/api/profile');
+      const res = await fetch('/api/profile', { cache: 'no-store' });
       if (!res.ok) return;
       const data = await res.json();
       if (data?.plan) setPlan(data.plan as PlanType);
       setPlanExpiresAt(data?.planExpiresAt ?? null);
       setIsPaid(Boolean(data?.isPaid));
+      if (data?.trial) setTrial(data.trial as TrialStatus);
       if (typeof data?.freeCreditsRemaining === 'number') {
         setCreditsRemaining(data.freeCreditsRemaining);
       }
@@ -131,6 +146,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     void refreshProfileMeta();
   }, [user, refreshProfileMeta]);
+
+  const openUpgradeModal = useCallback(
+    (opts?: { reason?: string | null; message?: string | null }) => {
+      setUpgradeModal({
+        open: true,
+        reason: opts?.reason ?? null,
+        message: opts?.message ?? null,
+      });
+    },
+    []
+  );
+
+  const closeUpgradeModal = useCallback(() => {
+    setUpgradeModal((prev) => ({ ...prev, open: false }));
+  }, []);
 
   const signInWithGoogle = async (nextPath?: string) => {
     if (!configured) {
@@ -163,6 +193,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setPlan('free');
     setIsPaid(false);
+    setTrial(null);
     setCreditsRemaining(3);
   };
 
@@ -175,16 +206,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         plan,
         planExpiresAt,
         isPaid,
+        trial,
         referralCode,
         totalReferrals,
         isConfigured: configured,
         signInWithGoogle,
         signOut,
         setCreditsRemaining,
+        setTrial,
         refreshProfileMeta,
+        openUpgradeModal,
+        closeUpgradeModal,
       }}
     >
       {children}
+      <UpgradeModal
+        open={upgradeModal.open}
+        reason={upgradeModal.reason}
+        message={upgradeModal.message}
+        onClose={closeUpgradeModal}
+      />
     </AuthContext.Provider>
   );
 }

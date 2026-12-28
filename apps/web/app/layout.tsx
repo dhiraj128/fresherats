@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { AuthProvider } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
+import { TrialStatusStrip } from '@/components/TrialStatusStrip';
 import { SupportWidget } from '@/components/SupportWidget';
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -72,6 +73,7 @@ export default function RootLayout({
       <body className="aurora-hero bg-[#090B14] font-sans text-[#F8FAFC] antialiased">
         <AuthProvider>
           <Navbar />
+          <TrialStatusStrip />
           {children}
           <SupportWidget />
         </AuthProvider>

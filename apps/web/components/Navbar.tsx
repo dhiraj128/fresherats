@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Puzzle, Sparkles, LogOut, Inbox } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/components/AuthProvider';
 import { isAdminEmail } from '@/lib/support-config';
@@ -21,21 +20,37 @@ const NAV_LINKS = [
 
 export function Navbar() {
   const pathname = usePathname();
-  const { user, creditsRemaining, plan, isPaid, signInWithGoogle, signOut, isConfigured } =
-    useAuth();
+  const {
+    user,
+    creditsRemaining,
+    plan,
+    isPaid,
+    trial,
+    signInWithGoogle,
+    signOut,
+    isConfigured,
+  } = useAuth();
 
   const planPillText = isPaid
     ? plan === 'placement_complete'
       ? 'COMPLETE ∞'
-      : plan === 'placement_season'
-        ? 'SEASON ∞'
-        : 'APPLY PASS ∞'
-    : `${creditsRemaining} free left`;
+      : plan === 'pro_apply'
+        ? 'PRO APPLY ∞'
+        : plan === 'starter'
+          ? 'STARTER'
+          : plan === 'placement_season'
+            ? 'SEASON ∞'
+            : plan === 'pro'
+              ? 'PRO ∞'
+              : 'APPLY PASS ∞'
+    : trial?.isEnded
+      ? 'Trial ended'
+      : `${trial ? trial.daysLeft : 14}d trial • ${creditsRemaining} left`;
 
   return (
     <header className="glass-surface sticky top-0 z-50 h-16 border-x-0 border-t-0">
       <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Left: Logo + FresherATS + BETA pill */}
+        {/* Left: Logo + FresherATS */}
         <Link href="/" className="flex shrink-0 items-center gap-2.5">
           <span className="brand-gradient-bg flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold text-[#F8FAFC] shadow-aurora-glow">
             FA
@@ -43,9 +58,6 @@ export function Navbar() {
           <span className="font-heading text-lg font-bold tracking-tight text-[#F8FAFC]">
             FresherATS
           </span>
-          <Badge variant="beta" className="px-2 py-0 text-[10px]">
-            BETA
-          </Badge>
         </Link>
 
         {/* Center Navigation */}
@@ -96,7 +108,7 @@ export function Navbar() {
               <Link
                 href="/pricing"
                 className="flex items-center gap-1.5 rounded-full border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.75)] px-3 py-1.5 font-mono text-[11px] text-[#F8FAFC] hover:border-[rgba(99,102,241,0.45)]"
-                title="Lifetime free resume credits or active pass"
+                title="14-Day Free Trial usage or active plan"
               >
                 <Sparkles className="h-3 w-3 text-[#22D3EE]" />
                 {planPillText}

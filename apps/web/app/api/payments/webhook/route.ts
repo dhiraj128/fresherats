@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { PLAN_CATALOG } from '@fresher-ats/shared';
+import { getPlanDefinition } from '@fresher-ats/shared';
 import { createSupabaseAdminClient } from '@/lib/supabase-server';
 
 export const runtime = 'nodejs';
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
   }
 
   const trustedPlan = String(paymentRow.plan);
-  const planDef = PLAN_CATALOG.find((p) => p.id === trustedPlan && p.id !== 'free');
+  const planDef = getPlanDefinition(trustedPlan);
   if (!planDef) {
     return NextResponse.json({ ok: true, ignored: true, reason: 'unknown_plan' });
   }

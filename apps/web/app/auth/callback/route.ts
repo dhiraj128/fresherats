@@ -89,6 +89,7 @@ export async function GET(request: Request) {
       free_credits_remaining: 3,
       referral_code: makeReferralCode(user.id),
       referred_by: referredByUserId,
+      created_at: now,
       updated_at: now,
     });
   } else if (!existingProfile.referral_code) {

@@ -15,8 +15,6 @@ const badgeVariants = cva(
         trap: 'pill-trap',
         mono:
           'font-mono border border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.65)] text-[#CBD5E1]',
-        beta:
-          'border border-[#A78BFA]/40 bg-[#7C3AED]/20 text-[#A78BFA] font-mono tracking-wider',
       },
     },
     defaultVariants: {

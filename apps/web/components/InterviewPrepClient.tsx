@@ -89,7 +89,7 @@ export function InterviewPrepClient() {
       } else {
         setPrepError(
           data?.error ||
-            'Role Interview Prep Kit is included in Placement Complete (₹599 one-time for 3 months).'
+            'Full 5-Tab AI Interview Prep Kit is included in Placement Complete (₹599 — 50% OFF ₹1,199, one-time for 3 months).'
         );
       }
     } finally {
@@ -160,9 +160,9 @@ export function InterviewPrepClient() {
               : 'Upgrade to Placement Complete (₹599) to unlock Prep Kits'}
           </h2>
           <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-[#94A3B8]">
-            One-time payment for 90 days (zero auto-debit). Includes everything in
-            Placement Season Pass plus unlimited JD-specific Project Grill Questions,
-            Missing-Skill Defense scripts, 60-Second Intro Pitches, and Referral DMs.
+            One-time payment for 90 days (zero auto-debit, 50% OFF ₹1,199). Includes everything in
+            Pro Apply plus the full 5-Tab AI Interview Prep Kit, unlimited +5 More Questions
+            live drill, and personalized Referral DMs.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             {isConfigured && !user ? (

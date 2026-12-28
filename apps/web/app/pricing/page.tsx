@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
-import Link from 'next/link';
+import React, { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Script from 'next/script';
 import {
   CheckCircle2,
@@ -9,8 +9,15 @@ import {
   Loader2,
   ShieldCheck,
   AlertTriangle,
+  Tag,
 } from 'lucide-react';
-import { PLAN_CATALOG, type PlanDefinition } from '@fresher-ats/shared';
+import {
+  OFFER_BANNER_TEXT,
+  PLAN_CATALOG,
+  TRIAL_SUBLINE_TEXT,
+  getPlanDisplayName,
+  type PlanDefinition,
+} from '@fresher-ats/shared';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/components/AuthProvider';
@@ -26,17 +33,21 @@ interface RazorpayConstructor {
   new (options: Record<string, unknown>): { open: () => void };
 }
 
-export default function PricingPage() {
+function PricingContent() {
+  const searchParams = useSearchParams();
+  const focusedPlanId = searchParams.get('plan');
   const { user, plan: activePlan, isPaid, signInWithGoogle, refreshProfileMeta } = useAuth();
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'warn'; text: string } | null>(null);
 
+  const isLegacyPaid =
+    isPaid && !PLAN_CATALOG.some((p) => p.id === activePlan);
+
   const handleCheckout = async (plan: PlanDefinition) => {
-    if (plan.id === 'free') return;
     setNotice(null);
 
     if (!user) {
-      await signInWithGoogle();
+      await signInWithGoogle(`/pricing?plan=${plan.id}`);
       return;
     }
 
@@ -124,22 +135,38 @@ export default function PricingPage() {
   };
 
   return (
-    <div className="relative z-10 mx-auto max-w-7xl px-4 pb-20 pt-10 sm:px-6">
+    <div className="relative z-10 mx-auto max-w-6xl px-4 pb-20 pt-8 sm:px-6 sm:pt-10">
       <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
 
-      <div className="mx-auto mb-10 max-w-2xl text-center">
-        <Badge variant="greenhouse" className="mb-3">
-          India Student-First Pricing • Zero Hidden Auto-Debit
-        </Badge>
+      {/* Top Offer Banner */}
+      <div
+        data-testid="offer-banner"
+        className="mx-auto mb-8 flex max-w-3xl flex-wrap items-center justify-center gap-2 rounded-full border border-[rgba(34,211,238,0.4)] bg-[linear-gradient(90deg,rgba(79,70,229,0.28),rgba(6,182,212,0.2),rgba(16,185,129,0.18))] px-5 py-2 text-center text-xs font-semibold text-[#F8FAFC] shadow-[0_0_28px_-8px_rgba(34,211,238,0.45)]"
+      >
+        <Tag className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
+        <span>{OFFER_BANNER_TEXT}</span>
+      </div>
+
+      {/* Pricing Header */}
+      <div className="mx-auto mb-10 max-w-3xl text-center">
         <h1 className="font-heading text-3xl font-extrabold text-[#F8FAFC] sm:text-4xl">
-          Apply smarter with <span className="brand-gradient-text">zero fluff</span>
+          Simple, student-first pricing —{' '}
+          <span className="brand-gradient-text">zero auto-debit</span>
         </h1>
-        <p className="mt-3 text-sm text-[#94A3B8]">
-          Free Starter gives you the unlimited Direct-ATS job board plus{' '}
-          <strong className="text-[#F8FAFC]">3 lifetime free AI tailored resumes</strong>.
-          Upgrade when you are ready for full off-campus sprints.
+        <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[#CBD5E1]">
+          {TRIAL_SUBLINE_TEXT}
         </p>
       </div>
+
+      {isLegacyPaid ? (
+        <div className="pill-verified mx-auto mb-6 flex max-w-3xl items-center gap-2.5 rounded-xl px-4 py-3 text-xs">
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          <span>
+            Your legacy plan <strong>{getPlanDisplayName(activePlan)}</strong> is active and
+            preserved with full access.
+          </span>
+        </div>
+      ) : null}
 
       {notice ? (
         <div
@@ -156,51 +183,66 @@ export default function PricingPage() {
         </div>
       ) : null}
 
-      {/* 4-Tier Grid */}
-      <div className="mb-10 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
+      {/* Strictly 3 Paid Tiers Grid (No ₹0 Free Card) */}
+      <div
+        data-testid="pricing-grid"
+        className="mb-10 grid grid-cols-1 gap-6 md:grid-cols-3"
+      >
         {PLAN_CATALOG.map((plan) => {
-          const isCurrent =
-            (plan.id === 'free' && !isPaid) || (isPaid && activePlan === plan.id);
-          const isPopular = plan.id === 'placement_season';
+          const isCurrent = isPaid && activePlan === plan.id;
+          const isPopular = plan.id === 'pro_apply';
           const isComplete = plan.id === 'placement_complete';
+          const isHighlightedByUrl = focusedPlanId === plan.id;
 
           return (
             <div
               key={plan.id}
-              className={`glass-card flex flex-col justify-between rounded-2xl p-6 ${
+              data-plan-card={plan.id}
+              className={`glass-card relative flex flex-col justify-between rounded-2xl p-6 transition-transform duration-200 ${
                 isPopular
-                  ? 'border-[rgba(99,102,241,0.6)] shadow-aurora-glow ring-1 ring-[rgba(99,102,241,0.35)]'
+                  ? 'border-[rgba(99,102,241,0.65)] shadow-aurora-glow ring-1 ring-[rgba(99,102,241,0.4)] md:-translate-y-1.5'
                   : isComplete
                     ? 'border-[rgba(34,211,238,0.45)]'
                     : ''
-              }`}
+              } ${isHighlightedByUrl ? 'ring-2 ring-[#22D3EE]/70' : ''}`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-heading text-lg font-bold text-[#F8FAFC]">
                     {plan.name}
                   </h2>
-                  {plan.highlight ? (
-                    <Badge variant={isPopular ? 'greenhouse' : 'cyan'} className="shrink-0">
-                      {plan.highlight}
-                    </Badge>
-                  ) : isCurrent ? (
-                    <Badge variant="verified" className="shrink-0">
-                      Current
-                    </Badge>
-                  ) : null}
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-full border border-[#34D399]/45 bg-[#10B981]/20 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-wide text-[#34D399]">
+                      {plan.discountBadge || '50% OFF'}
+                    </span>
+                    {plan.highlight ? (
+                      <Badge variant="greenhouse" className="shrink-0">
+                        {plan.highlight}
+                      </Badge>
+                    ) : isCurrent ? (
+                      <Badge variant="verified" className="shrink-0">
+                        Current
+                      </Badge>
+                    ) : null}
+                  </div>
                 </div>
 
-                <div className="mt-3">
-                  <p className="font-mono text-3xl font-bold text-[#F8FAFC]">
-                    ₹{plan.priceInr}
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-medium text-[#94A3B8]">
+                {/* Crossed-out regular price + Actual 50% OFF Price */}
+                <div className="mt-4">
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="font-mono text-base font-medium text-[#64748B] line-through">
+                      ₹{plan.regularPriceInr.toLocaleString('en-IN')}
+                    </span>
+                    <p className="font-mono text-4xl font-extrabold text-[#F8FAFC]">
+                      ₹{plan.priceInr.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                  <p className="mt-1 text-[11px] font-medium text-[#94A3B8]">
                     {plan.billingLabel}
                   </p>
                 </div>
 
-                <p className="mt-2.5 text-xs leading-relaxed text-[#94A3B8]">
+                <p className="mt-3 text-xs leading-relaxed text-[#94A3B8]">
                   {plan.description}
                 </p>
 
@@ -219,30 +261,23 @@ export default function PricingPage() {
               </div>
 
               <div className="mt-7">
-                {plan.id === 'free' ? (
-                  <Button asChild variant="outline" size="default" className="w-full">
-                    <Link href="/">{isCurrent ? 'Browse Live Jobs' : 'Included Free'}</Link>
-                  </Button>
-                ) : (
-                  <Button
-                    variant={isPopular || isComplete ? 'gradient' : 'outline'}
-                    size="default"
-                    className="w-full"
-                    disabled={loadingPlan === plan.id || isCurrent}
-                    onClick={() => void handleCheckout(plan)}
-                  >
-                    {loadingPlan === plan.id ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : null}
-                    {isCurrent
-                      ? 'Active Plan'
-                      : plan.id === 'apply_pass'
-                        ? 'Get Apply Pass — ₹149'
-                        : plan.id === 'placement_season'
-                          ? 'Get Season Pass — ₹399'
-                          : 'Get Placement Complete — ₹599'}
-                  </Button>
-                )}
+                <Button
+                  variant={isPopular || isComplete ? 'gradient' : 'outline'}
+                  size="default"
+                  className="w-full"
+                  disabled={loadingPlan === plan.id || isCurrent}
+                  onClick={() => void handleCheckout(plan)}
+                >
+                  {loadingPlan === plan.id ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : null}
+                  {isCurrent
+                    ? 'Active Plan'
+                    : `Get ${plan.name} — ₹${plan.priceInr.toLocaleString('en-IN')}`}
+                </Button>
+                <p className="mt-2 text-center font-mono text-[10px] text-[#64748B]">
+                  One-time UPI / Card / NetBanking • Razorpay Secured
+                </p>
               </div>
             </div>
           );
@@ -252,5 +287,19 @@ export default function PricingPage() {
       {/* Give 3, Get 3 Referral Card */}
       <ReferralCard />
     </div>
+  );
+}
+
+export default function PricingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[60vh] items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-[#6366F1]" />
+        </div>
+      }
+    >
+      <PricingContent />
+    </Suspense>
   );
 }

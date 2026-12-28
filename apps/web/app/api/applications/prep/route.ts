@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       {
         locked: true,
         error:
-          'Role Interview Prep Kit is included in Placement Complete (₹599 one-time for 3 months).',
+          'Full 5-Tab AI Interview Prep Kit is included in Placement Complete (₹599 — 50% OFF ₹1,199, one-time for 3 months).',
       },
       { status: 403 }
     );

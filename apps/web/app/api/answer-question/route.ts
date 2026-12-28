@@ -1,10 +1,14 @@
-import { EMPTY_MASTER_PROFILE, isPaidPlan, type MasterProfile } from '@fresher-ats/shared';
+import { FREE_TRIAL_QA_LIMIT } from '@fresher-ats/shared';
 import { corsJson, corsPreflight } from '@/lib/cors';
-import { createSupabaseAdminClient, resolveAuthContext } from '@/lib/supabase-server';
-import { countLocalUsage, getLocalProfile, recordLocalUsage } from '@/lib/local-store';
+import { resolveAuthContext } from '@/lib/supabase-server';
+import { recordLocalUsage } from '@/lib/local-store';
 import { draftGroundedAnswer } from '@/lib/llm';
-
-const FREE_QA_LIMIT = 3;
+import {
+  buildTrialLimitResponse,
+  consumeUsageAtomically,
+  loadUserEntitlements,
+  refundUsageLog,
+} from '@/lib/trial';
 
 export async function OPTIONS(request: Request) {
   return corsPreflight(request);
@@ -28,86 +32,72 @@ export async function POST(request: Request) {
     return corsJson(request, { error: 'Question is required' }, { status: 400 });
   }
 
-  let profile: MasterProfile = EMPTY_MASTER_PROFILE;
-  let paid = false;
-  let usedFreeCount = 0;
+  const ent = await loadUserEntitlements(auth);
+  const paid = ent.isPaid;
+  let reservedLogId: string | null = null;
+  let usedAfter = ent.qaUsed;
+
+  if (!paid && ent.trial.isExpired) {
+    return buildTrialLimitResponse(request, 'trial_expired', ent.trial);
+  }
 
   if (auth.mode === 'local' || !auth.supabase) {
-    const localProf = getLocalProfile();
-    profile = localProf.master_profile;
-    paid = isPaidPlan(localProf.plan, localProf.plan_expires_at);
-    if (!paid) {
-      usedFreeCount = countLocalUsage('answer_question');
-      if (usedFreeCount >= FREE_QA_LIMIT) {
-        return corsJson(
-          request,
-          {
-            error:
-              'You have used all 3 free trial Q&A drafts. Upgrade to Apply Pass (₹149/mo) or Placement Season Pass (₹399) for unlimited grounded answers.',
-            upgradeRequired: true,
-          },
-          { status: 403 }
-        );
-      }
+    if (!paid && ent.qaUsed >= FREE_TRIAL_QA_LIMIT) {
+      return buildTrialLimitResponse(request, 'qa_limit', ent.trial);
     }
   } else {
-    const { data: profRow } = await auth.supabase
-      .from('profiles')
-      .select('master_profile, plan, plan_expires_at')
-      .eq('user_id', auth.userId)
-      .maybeSingle();
-
-    profile = (profRow?.master_profile || EMPTY_MASTER_PROFILE) as MasterProfile;
-    paid = isPaidPlan(
-      profRow?.plan as string | undefined,
-      profRow?.plan_expires_at as string | undefined
-    );
-
-    if (!paid) {
-      const admin = createSupabaseAdminClient() ?? auth.supabase;
-      const { count } = await admin
-        .from('usage_logs')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', auth.userId)
-        .eq('action', 'answer_question');
-
-      usedFreeCount = count ?? 0;
-      if (usedFreeCount >= FREE_QA_LIMIT) {
-        return corsJson(
-          request,
-          {
-            error:
-              'You have used all 3 free trial Q&A drafts. Upgrade to Apply Pass (₹149/mo) or Placement Season Pass (₹399) for unlimited grounded answers.',
-            upgradeRequired: true,
-          },
-          { status: 403 }
-        );
+    try {
+      const consumed = await consumeUsageAtomically({
+        auth,
+        action: 'answer_question',
+        limit: paid ? null : FREE_TRIAL_QA_LIMIT,
+        since: null,
+        jobId: null,
+      });
+      if (!consumed.allowed) {
+        return buildTrialLimitResponse(request, 'qa_limit', ent.trial);
       }
+      reservedLogId = consumed.logId;
+      usedAfter = consumed.usedCount;
+    } catch (err) {
+      return corsJson(
+        request,
+        { error: err instanceof Error ? err.message : 'Q&A quota check failed.' },
+        { status: 500 }
+      );
     }
   }
 
-  const { answer, usedFallback } = await draftGroundedAnswer({
-    profile,
-    jdText: body.jdText ?? '',
-    question,
-    companyName: body.companyName,
-  });
+  let answer = '';
+  let usedFallback = false;
+  try {
+    const drafted = await draftGroundedAnswer({
+      profile: ent.profile,
+      jdText: body.jdText ?? '',
+      question,
+      companyName: body.companyName,
+    });
+    answer = drafted.answer;
+    usedFallback = drafted.usedFallback;
+  } catch (err) {
+    await refundUsageLog(reservedLogId);
+    return corsJson(
+      request,
+      { error: err instanceof Error ? err.message : 'Could not draft answer.' },
+      { status: 500 }
+    );
+  }
 
   if (auth.mode === 'local' || !auth.supabase) {
     recordLocalUsage('answer_question', null);
-  } else {
-    const admin = createSupabaseAdminClient() ?? auth.supabase;
-    await admin.from('usage_logs').insert({
-      user_id: auth.userId,
-      action: 'answer_question',
-      job_id: null,
-    });
+    usedAfter = ent.qaUsed + 1;
   }
 
   return corsJson(request, {
     answer,
     usedFallback,
     isPaid: paid,
-    freeQaRemaining: paid ? 999 : Math.max(0, FREE_QA_LIMIT - (usedFreeCount + 1)),
+    freeQaRemaining: paid ? 999 : Math.max(0, FREE_TRIAL_QA_LIMIT - usedAfter),
+    trial: ent.trial,
   });
 }

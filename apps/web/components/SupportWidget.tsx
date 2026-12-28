@@ -34,8 +34,8 @@ const FAQS = [
     a: 'Plans activate immediately after payment verification (and via our backup Razorpay webhook if you close the tab early). If activation is delayed by more than 2 minutes, submit a "Payment / Plan" ticket here with your Razorpay Payment ID (starts with pay_...) or email help.fresherats@gmail.com.',
   },
   {
-    q: 'How do the 3 free AI resumes and "Give 3, Get 3" referral credits work?',
-    a: 'Every student starts with 3 lifetime free AI tailored resumes plus 3 trial Q&A drafts. Share your referral link from /pricing or /profile — when a classmate signs in with Google and saves their Master Profile, both of you receive +3 extra tailoring credits automatically.',
+    q: 'How do the 14-day free trial, 3 auto-applies, and referral credits work?',
+    a: 'Every account starts with a 14-Day Free Trial including 3 AI tailored resumes, 3 auto-applies, and 3 Q&A drafts. Lock in 50% OFF across Starter Pack (₹99), Pro Apply (₹299), or Placement Complete (₹599) anytime on /pricing. Referring a classmate who saves their Master Profile grants +3 extra tailoring credits to both of you.',
   },
 ];
 

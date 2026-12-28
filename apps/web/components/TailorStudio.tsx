@@ -51,7 +51,16 @@ interface TailorStudioProps {
 }
 
 export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps) {
-  const { user, loading: authLoading, isConfigured, signInWithGoogle, setCreditsRemaining } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    isConfigured,
+    signInWithGoogle,
+    setCreditsRemaining,
+    setTrial,
+    openUpgradeModal,
+    refreshProfileMeta,
+  } = useAuth();
   const [profile, setProfile] = useState<MasterProfile>(EMPTY_MASTER_PROFILE);
   const [companyName, setCompanyName] = useState(job?.company_name ?? '');
   const [jobTitle, setJobTitle] = useState(job?.title ?? '');
@@ -160,11 +169,22 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data?.trial) setTrial(data.trial);
+        if (res.status === 403 && data?.code === 'TRIAL_LIMIT_REACHED') {
+          openUpgradeModal({
+            reason: data.reason,
+            message: data.error,
+          });
+          void refreshProfileMeta();
+        }
         setError(data.error || 'Tailoring failed.');
       } else {
         setTailored(data.tailored as TailoredResume);
         if (typeof data.freeCreditsRemaining === 'number') {
           setCreditsRemaining(data.freeCreditsRemaining);
+        }
+        if (data.trial) {
+          setTrial(data.trial);
         }
         setNote(
           data.usedFallback

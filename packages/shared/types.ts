@@ -189,98 +189,166 @@ export interface Job extends JobListItem {
   created_at: string;
 }
 
-export type PlanType =
-  | 'free'
-  | 'pro'
-  | 'apply_pass'
-  | 'placement_season'
-  | 'placement_complete';
+export const FREE_TRIAL_DAYS = 14;
+export const FREE_TRIAL_RESUME_LIMIT = 3;
+export const FREE_TRIAL_AUTO_APPLY_LIMIT = 3;
+export const FREE_TRIAL_QA_LIMIT = 3;
+
+export const OFFER_BANNER_TEXT =
+  'Placement Season Offer — 50% OFF All Plans (Limited 30-Day Window)';
+export const TRIAL_SUBLINE_TEXT =
+  'Every account starts with a 14-Day Free Trial (includes 3 AI Tailored Resumes & 3 Auto-Applies). Lock in 50% OFF before your trial ends.';
+
+export type ActivePaidPlanId = 'starter' | 'pro_apply' | 'placement_complete';
+export type LegacyPaidPlanId = 'pro' | 'apply_pass' | 'placement_season';
+export type PlanType = 'free' | ActivePaidPlanId | LegacyPaidPlanId;
 
 export interface PlanDefinition {
-  id: 'free' | 'apply_pass' | 'placement_season' | 'placement_complete';
+  id: ActivePaidPlanId | LegacyPaidPlanId;
   name: string;
+  regularPriceInr: number;
   priceInr: number;
   amountPaise: number;
+  discountBadge?: string;
   billingLabel: string;
-  durationDays: number | null;
+  durationDays: number;
   highlight?: string;
   description: string;
   features: string[];
   unlocksPrepKit: boolean;
+  resumeLimit: number | null;
+  autoApplyLimit: number | null;
 }
 
+/**
+ * Active 3-tier paid pricing catalog shown across /pricing, upgrade modals, and Razorpay order creation.
+ * Zero ₹0 free card — every new account starts with a server-enforced 14-Day Free Trial.
+ */
 export const PLAN_CATALOG: PlanDefinition[] = [
   {
-    id: 'free',
-    name: 'Free Starter',
-    priceInr: 0,
-    amountPaise: 0,
-    billingLabel: 'forever',
-    durationDays: null,
-    description: 'Start applying direct to verified fresher roles right away.',
-    features: [
-      'Unlimited verified Direct-ATS job board',
-      'Automatic 2+ yr trap & bond scam filter',
-      '3 lifetime free AI tailored resumes',
-      '3 trial Q&A drafts & Chrome Extension autofill',
-      'Give 3, Get 3 referral bonus credits',
-    ],
-    unlocksPrepKit: false,
-  },
-  {
-    id: 'apply_pass',
-    name: 'Apply Pass',
-    priceInr: 149,
-    amountPaise: 14900,
-    billingLabel: '/ month',
+    id: 'starter',
+    name: 'Starter Pack',
+    regularPriceInr: 199,
+    priceInr: 99,
+    amountPaise: 9900,
+    discountBadge: '50% OFF',
+    billingLabel: 'one-time (30 days)',
     durationDays: 30,
-    description: 'For active monthly off-campus application sprints.',
+    description: 'Targeted off-campus applying with verified Direct-ATS links.',
     features: [
-      'Unlimited zero-hallucination AI resumes',
-      'Full 7-ATS Chrome Extension autofill',
-      'Grounded Q&A textarea helper',
-      'Resume Vault & 1-click PDF re-download',
-      'Cold email & referral DM generator',
+      '10 AI Tailored Resumes',
+      '25 Auto-Applies',
+      'Verified Direct-ATS Job Board',
     ],
     unlocksPrepKit: false,
+    resumeLimit: 10,
+    autoApplyLimit: 25,
   },
   {
-    id: 'placement_season',
-    name: 'Placement Season Pass',
-    priceInr: 399,
-    amountPaise: 39900,
+    id: 'pro_apply',
+    name: 'Pro Apply',
+    regularPriceInr: 599,
+    priceInr: 299,
+    amountPaise: 29900,
+    discountBadge: '50% OFF',
     billingLabel: 'one-time (3 months)',
     durationDays: 90,
     highlight: 'Most Popular',
-    description: '90 days of unlimited applying with zero auto-debit.',
+    description: 'Unlimited applying across the entire placement season. Zero auto-debit.',
     features: [
-      'Everything in Apply Pass for 90 days',
-      'Save ₹48 vs. 3× monthly billing',
-      'One-time payment — zero auto-debit',
-      '24h fresh-role filter & 2+ yr trap alerts',
-      'Full Resume Vault & cold email drafts',
+      'Unlimited AI Tailored Resumes',
+      'Unlimited 1-Click Auto-Applies',
+      'Application Tracker',
     ],
     unlocksPrepKit: false,
+    resumeLimit: null,
+    autoApplyLimit: null,
   },
   {
     id: 'placement_complete',
     name: 'Placement Complete',
+    regularPriceInr: 1199,
     priceInr: 599,
     amountPaise: 59900,
+    discountBadge: '50% OFF',
     billingLabel: 'one-time (3 months)',
     durationDays: 90,
-    highlight: 'Best Value',
-    description: 'Apply faster and defend your resume in every interview.',
+    description: 'Apply faster and defend your resume in every interview round.',
     features: [
-      'Everything in Placement Season Pass',
-      'Role Interview Prep Kit in /applications',
-      'JD-specific Project Grill Questions',
-      'Missing-Skill Interview Defense scripts',
-      'Personalized 60-second Intro Pitch',
+      'Everything in Pro Apply',
+      'Full 5-Tab AI Interview Prep Kit',
+      'Unlimited +5 More Questions Live Drill',
+      'Personalized Referral DMs',
     ],
     unlocksPrepKit: true,
+    resumeLimit: null,
+    autoApplyLimit: null,
   },
 ];
+
+/**
+ * Backward-compatibility catalog for legacy paid slugs already stored in profiles.plan
+ * or in-flight Razorpay payment rows. Never exposed for new order creation.
+ */
+export const LEGACY_PLAN_CATALOG: Record<LegacyPaidPlanId, PlanDefinition> = {
+  pro: {
+    id: 'pro',
+    name: 'Pro (Legacy)',
+    regularPriceInr: 299,
+    priceInr: 149,
+    amountPaise: 14900,
+    billingLabel: 'legacy active plan',
+    durationDays: 30,
+    description: 'Legacy paid access preserved cleanly.',
+    features: ['Unlimited AI Tailored Resumes', 'Unlimited 1-Click Auto-Applies'],
+    unlocksPrepKit: false,
+    resumeLimit: null,
+    autoApplyLimit: null,
+  },
+  apply_pass: {
+    id: 'apply_pass',
+    name: 'Apply Pass',
+    regularPriceInr: 299,
+    priceInr: 149,
+    amountPaise: 14900,
+    billingLabel: 'legacy monthly plan',
+    durationDays: 30,
+    description: 'Legacy paid access preserved cleanly.',
+    features: ['Unlimited AI Tailored Resumes', 'Unlimited 1-Click Auto-Applies'],
+    unlocksPrepKit: false,
+    resumeLimit: null,
+    autoApplyLimit: null,
+  },
+  placement_season: {
+    id: 'placement_season',
+    name: 'Placement Season',
+    regularPriceInr: 799,
+    priceInr: 399,
+    amountPaise: 39900,
+    billingLabel: 'legacy 3-month plan',
+    durationDays: 90,
+    description: 'Legacy paid access preserved cleanly.',
+    features: ['Unlimited AI Tailored Resumes', 'Unlimited 1-Click Auto-Applies'],
+    unlocksPrepKit: false,
+    resumeLimit: null,
+    autoApplyLimit: null,
+  },
+};
+
+export function getPlanDefinition(plan?: string | null): PlanDefinition | null {
+  if (!plan || plan === 'free') return null;
+  const active = PLAN_CATALOG.find((p) => p.id === plan);
+  if (active) return active;
+  if (plan in LEGACY_PLAN_CATALOG) {
+    return LEGACY_PLAN_CATALOG[plan as LegacyPaidPlanId];
+  }
+  return null;
+}
+
+export function getPlanDisplayName(plan?: string | null): string {
+  const def = getPlanDefinition(plan);
+  return def ? def.name : 'Free Trial';
+}
 
 export function isPaidPlan(plan?: string | null, expiresAt?: string | null): boolean {
   if (!plan || plan === 'free') return false;
@@ -291,6 +359,73 @@ export function isPaidPlan(plan?: string | null, expiresAt?: string | null): boo
 export function canAccessInterviewPrep(plan?: string | null, expiresAt?: string | null): boolean {
   if (!isPaidPlan(plan, expiresAt)) return false;
   return plan === 'placement_complete';
+}
+
+export interface TrialStatus {
+  isPaid: boolean;
+  planId: PlanType;
+  trialStartedAt: string;
+  trialEndsAt: string;
+  daysLeft: number;
+  isExpired: boolean;
+  resumesUsed: number;
+  resumeLimit: number | null;
+  autoAppliesUsed: number;
+  autoApplyLimit: number | null;
+  resumesExhausted: boolean;
+  autoAppliesExhausted: boolean;
+  isEnded: boolean;
+}
+
+export function computeTrialStatus(params: {
+  createdAt?: string | null;
+  plan?: string | null;
+  planExpiresAt?: string | null;
+  resumesUsed: number;
+  autoAppliesUsed: number;
+  bonusResumeCredits?: number;
+  nowMs?: number;
+}): TrialStatus {
+  const nowMs = params.nowMs ?? Date.now();
+  const planId = (params.plan || 'free') as PlanType;
+  const paid = isPaidPlan(planId, params.planExpiresAt);
+  const planDef = paid ? getPlanDefinition(planId) : null;
+
+  const parsedStart = params.createdAt ? new Date(params.createdAt).getTime() : nowMs;
+  const startMs = Number.isFinite(parsedStart) ? parsedStart : nowMs;
+  const endsMs = startMs + FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000;
+  const daysLeft = paid ? 0 : Math.max(0, Math.ceil((endsMs - nowMs) / (24 * 60 * 60 * 1000)));
+  const isExpired = !paid && daysLeft <= 0;
+
+  const bonus = Math.max(0, params.bonusResumeCredits ?? 0);
+  const resumeLimit = paid
+    ? (planDef?.resumeLimit ?? null)
+    : FREE_TRIAL_RESUME_LIMIT + bonus;
+  const autoApplyLimit = paid
+    ? (planDef?.autoApplyLimit ?? null)
+    : FREE_TRIAL_AUTO_APPLY_LIMIT;
+
+  const resumesUsed = Math.max(0, params.resumesUsed);
+  const autoAppliesUsed = Math.max(0, params.autoAppliesUsed);
+  const resumesExhausted = resumeLimit !== null && resumesUsed >= resumeLimit;
+  const autoAppliesExhausted = autoApplyLimit !== null && autoAppliesUsed >= autoApplyLimit;
+  const isEnded = !paid && (isExpired || resumesExhausted || autoAppliesExhausted);
+
+  return {
+    isPaid: paid,
+    planId,
+    trialStartedAt: new Date(startMs).toISOString(),
+    trialEndsAt: new Date(endsMs).toISOString(),
+    daysLeft,
+    isExpired,
+    resumesUsed,
+    resumeLimit,
+    autoAppliesUsed,
+    autoApplyLimit,
+    resumesExhausted,
+    autoAppliesExhausted,
+    isEnded,
+  };
 }
 
 export interface InterviewQuestionItem {
@@ -358,7 +493,9 @@ export interface ProfileRecord {
   plan_expires_at: string | null;
   free_credits_remaining: number;
   referral_code?: string | null;
+  referral_bonus_awarded?: boolean;
   total_referrals?: number;
+  created_at?: string;
   updated_at: string;
 }
 

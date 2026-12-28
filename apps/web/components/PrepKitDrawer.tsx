@@ -245,7 +245,7 @@ export function PrepKitDrawer({
             <div className="glass-card space-y-3 rounded-xl border border-[rgba(34,211,238,0.35)] p-6 text-center">
               <Lock className="mx-auto h-7 w-7 text-[#22D3EE]" />
               <h3 className="font-heading text-sm font-bold text-[#F8FAFC]">
-                Unlock with Placement Complete (₹599)
+                Unlock with Placement Complete (₹599 — 50% OFF ₹1,199)
               </h3>
               <p className="text-[#94A3B8]">{lockedMessage}</p>
               <Button asChild variant="gradient" size="sm">
