@@ -242,6 +242,7 @@ export function JobBoardClient({
   const handleHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const nextFilters = { ...filters, location: heroLocation };
+    firstFetchSkipped.current = true;
     setPage(1);
     setFilters(nextFilters);
     syncUrlParams(query, nextFilters, sort, 1);
@@ -250,12 +251,14 @@ export function JobBoardClient({
 
   const handlePageSelect = (targetPage: number) => {
     if (targetPage < 1 || targetPage > totalPages || targetPage === page) return;
+    firstFetchSkipped.current = true;
     setPage(targetPage);
     syncUrlParams(query, filters, sort, targetPage);
     void fetchJobs(query, filters, sort, targetPage, true);
   };
 
   const handleReset = () => {
+    firstFetchSkipped.current = true;
     setQuery('');
     setHeroLocation('All');
     setSort('newest');
