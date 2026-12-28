@@ -71,6 +71,8 @@ export default function ExtensionConnectPage() {
 
   const extensionId = (process.env.NEXT_PUBLIC_EXTENSION_ID ?? '').trim();
   const isValidIdFormat = /^[a-p]{32}$/.test(extensionId);
+  const chromeStoreUrl = (process.env.NEXT_PUBLIC_CHROME_STORE_URL ?? '').trim();
+  const hasChromeStoreUrl = /^https?:\/\//i.test(chromeStoreUrl);
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -291,12 +293,30 @@ export default function ExtensionConnectPage() {
         </div>
 
         <div className="flex flex-wrap gap-2.5">
-          <Button asChild variant="gradient" size="lg">
-            <a href="/downloads/fresherats-extension.zip" download>
-              <Download className="h-4 w-4" />
-              Download Extension (.zip)
-            </a>
-          </Button>
+          {hasChromeStoreUrl ? (
+            <Button asChild variant="gradient" size="lg">
+              <a
+                href={chromeStoreUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="extension-primary-cta"
+              >
+                <Chrome className="h-4 w-4" />
+                Add to Chrome (Web Store)
+              </a>
+            </Button>
+          ) : (
+            <Button asChild variant="gradient" size="lg">
+              <a
+                href="/downloads/fresherats-extension.zip"
+                download
+                data-testid="extension-primary-cta"
+              >
+                <Download className="h-4 w-4" />
+                Download Extension (.zip)
+              </a>
+            </Button>
+          )}
           <Button
             variant="outline"
             size="lg"
