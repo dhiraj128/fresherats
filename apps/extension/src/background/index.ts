@@ -1,15 +1,14 @@
 import type { MasterProfile } from '@fresher-ats/shared';
 
-export const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
+export const PROD_API_BASE = 'https://fresherats.in';
 export const EXTENSION_VERSION = '1.2.3';
 
 /**
  * Permanently normalizes any API base URL:
- * - Any `*.vercel.app` host (including temporary preview deployments like
- *   `fresherats-f3ee-*-dhiraj128s-projects.vercel.app`) ALWAYS normalizes to
- *   the canonical production origin `https://fresherats-f3ee.vercel.app`.
+ * - Any `*.vercel.app` host (including temporary preview deployments)
+ *   ALWAYS normalizes to the canonical production origin `https://fresherats.in`.
  * - Allows `http://localhost:3000` for local development.
- * - Allows non-vercel HTTPS custom production domains.
+ * - Allows non-vercel HTTPS custom production domains (e.g. `https://www.fresherats.in`).
  */
 export function normalizeApiBaseUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl ?? '').trim();

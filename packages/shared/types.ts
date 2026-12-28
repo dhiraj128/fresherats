@@ -161,13 +161,11 @@ export const ROLE_CATEGORIES = [
   'Software Engineering',
   'Data & Analytics',
   'AI & ML',
+  'Cloud, DevOps & QA',
   'Product & Design',
-  'DevOps & Cloud',
-  'Sales & Business',
-  'Marketing & Growth',
-  'Finance & Legal',
-  'HR & Operations',
-  'General Fresher',
+  'Finance, Risk & Legal',
+  'Business, Ops & Marketing',
+  'Core Engineering & Internships',
 ] as const;
 
 export type RoleCategory = (typeof ROLE_CATEGORIES)[number];

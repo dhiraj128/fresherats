@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 
 const ALLOWED_STATIC_ORIGINS = new Set([
   'http://localhost:3000',
-  'https://fresherats-f3ee.vercel.app',
+  'https://fresherats.in',
+  'https://www.fresherats.in',
 ]);
 
 export function resolveAllowedCorsOrigin(request: Request): string | null {
@@ -11,7 +12,7 @@ export function resolveAllowedCorsOrigin(request: Request): string | null {
   if (origin.startsWith('chrome-extension://')) return origin;
   if (ALLOWED_STATIC_ORIGINS.has(origin)) return origin;
   if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) return origin;
-  if (/^https:\/\/([a-z0-9-]+\.)?apnagaonbazaar\.in$/i.test(origin)) return origin;
+  if (/^https:\/\/([a-z0-9-]+\.)?fresherats\.in$/i.test(origin)) return origin;
   return null;
 }
 

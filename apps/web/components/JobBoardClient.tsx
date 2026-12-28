@@ -9,7 +9,9 @@ import {
   SlidersHorizontal,
   X,
   Puzzle,
-  Loader2,
+  ChevronLeft,
+  ChevronRight,
+  ArrowUpDown,
 } from 'lucide-react';
 import type { JobListItem, StudentReview } from '@fresher-ats/shared';
 import { Button } from '@/components/ui/button';
@@ -22,6 +24,7 @@ interface JobBoardClientProps {
   initialJobs: JobListItem[];
   initialTotalActive: number;
   initialTrapCount: number;
+  initialCategoryCounts: Record<string, number>;
   initialHasMore: boolean;
   dataSource: 'supabase' | 'local';
   initialReviews?: StudentReview[];
@@ -40,11 +43,28 @@ const DEFAULT_FILTERS: JobFilters = {
 
 const PAGE_SIZE = 24;
 
+function buildPageWindow(current: number, totalPages: number): Array<number | 'ellipsis'> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages: Array<number | 'ellipsis'> = [1];
+  if (current > 3) pages.push('ellipsis');
+  const start = Math.max(2, current - 1);
+  const end = Math.min(totalPages - 1, current + 1);
+  for (let p = start; p <= end; p += 1) {
+    pages.push(p);
+  }
+  if (current < totalPages - 2) pages.push('ellipsis');
+  pages.push(totalPages);
+  return pages;
+}
+
 export function JobBoardClient({
   initialJobs,
   initialTotalActive,
   initialTrapCount,
-  initialHasMore,
+  initialCategoryCounts,
+  initialHasMore: _initialHasMore,
   dataSource,
   initialReviews,
   initialReviewCount,
@@ -53,20 +73,28 @@ export function JobBoardClient({
   const [query, setQuery] = useState('');
   const [heroLocation, setHeroLocation] = useState('All');
   const [filters, setFilters] = useState<JobFilters>(DEFAULT_FILTERS);
+  const [sort, setSort] = useState<'newest' | 'company_asc'>('newest');
   const [jobs, setJobs] = useState<JobListItem[]>(initialJobs);
   const [total, setTotal] = useState<number>(initialTotalActive);
+  const [totalActiveAll, setTotalActiveAll] = useState<number>(() =>
+    Object.values(initialCategoryCounts).reduce((sum, n) => sum + n, 0) || initialTotalActive
+  );
+  const [categoryCounts, setCategoryCounts] =
+    useState<Record<string, number>>(initialCategoryCounts);
   const [trapCount, setTrapCount] = useState<number>(initialTrapCount);
   const [page, setPage] = useState<number>(1);
-  const [hasMore, setHasMore] = useState<boolean>(initialHasMore);
+  const [totalPages, setTotalPages] = useState<number>(() =>
+    Math.max(1, Math.ceil(initialTotalActive / PAGE_SIZE))
+  );
   const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [previewJob, setPreviewJob] = useState<JobListItem | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const firstFetchSkipped = useRef(false);
+  const boardTopRef = useRef<HTMLDivElement | null>(null);
 
-  // Hydrate initial filters from URL query params (shareable links) + capture OAuth error banner
+  // Hydrate initial filters & page from URL query params (shareable links) + OAuth error banner
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const err = sp.get('authError');
@@ -80,6 +108,8 @@ export function JobBoardClient({
     const urlAts = sp.get('ats') ?? 'all';
     const urlFresh = (sp.get('freshness') ?? 'all') as JobFilters['freshness'];
     const urlHideTraps = sp.get('hideTraps');
+    const urlSort = sp.get('sort') === 'company_asc' ? 'company_asc' : 'newest';
+    const urlPage = Math.max(1, parseInt(sp.get('page') ?? '1', 10) || 1);
 
     const hasUrlFilters =
       Boolean(urlQ) ||
@@ -88,11 +118,15 @@ export function JobBoardClient({
       urlLoc !== 'All' ||
       urlAts !== 'all' ||
       urlFresh !== 'all' ||
-      urlHideTraps === 'false';
+      urlHideTraps === 'false' ||
+      urlSort !== 'newest' ||
+      urlPage > 1;
 
     if (hasUrlFilters) {
       setQuery(urlQ);
       setHeroLocation(urlLoc);
+      setSort(urlSort);
+      setPage(urlPage);
       setFilters({
         category: urlCat,
         experience: urlExp,
@@ -107,33 +141,40 @@ export function JobBoardClient({
     setHydrated(true);
   }, []);
 
-  const syncUrlParams = useCallback((searchText: string, nextFilters: JobFilters) => {
-    const sp = new URLSearchParams();
-    if (searchText.trim()) sp.set('q', searchText.trim());
-    if (nextFilters.category !== 'All') sp.set('category', nextFilters.category);
-    if (nextFilters.experience !== 'all') sp.set('experience', nextFilters.experience);
-    if (nextFilters.location !== 'All') sp.set('location', nextFilters.location);
-    if (nextFilters.ats !== 'all') sp.set('ats', nextFilters.ats);
-    if (nextFilters.freshness !== 'all') sp.set('freshness', nextFilters.freshness);
-    if (!nextFilters.hideTraps) sp.set('hideTraps', 'false');
+  const syncUrlParams = useCallback(
+    (
+      searchText: string,
+      nextFilters: JobFilters,
+      nextSort: 'newest' | 'company_asc',
+      nextPage: number
+    ) => {
+      const sp = new URLSearchParams();
+      if (searchText.trim()) sp.set('q', searchText.trim());
+      if (nextFilters.category !== 'All') sp.set('category', nextFilters.category);
+      if (nextFilters.experience !== 'all') sp.set('experience', nextFilters.experience);
+      if (nextFilters.location !== 'All') sp.set('location', nextFilters.location);
+      if (nextFilters.ats !== 'all') sp.set('ats', nextFilters.ats);
+      if (nextFilters.freshness !== 'all') sp.set('freshness', nextFilters.freshness);
+      if (!nextFilters.hideTraps) sp.set('hideTraps', 'false');
+      if (nextSort !== 'newest') sp.set('sort', nextSort);
+      if (nextPage > 1) sp.set('page', String(nextPage));
 
-    const qs = sp.toString();
-    const target = qs ? `/?${qs}` : '/';
-    window.history.replaceState(null, '', target);
-  }, []);
+      const qs = sp.toString();
+      const target = qs ? `/?${qs}` : '/';
+      window.history.replaceState(null, '', target);
+    },
+    []
+  );
 
   const fetchJobs = useCallback(
     async (
       searchText: string,
       nextFilters: JobFilters,
+      nextSort: 'newest' | 'company_asc',
       targetPage: number,
-      append: boolean
+      scrollToTop = false
     ) => {
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
-      }
+      setLoading(true);
       try {
         const params = new URLSearchParams();
         if (searchText.trim()) params.set('q', searchText.trim());
@@ -142,6 +183,7 @@ export function JobBoardClient({
         if (nextFilters.location !== 'All') params.set('location', nextFilters.location);
         if (nextFilters.ats !== 'all') params.set('ats', nextFilters.ats);
         if (nextFilters.freshness !== 'all') params.set('freshness', nextFilters.freshness);
+        params.set('sort', nextSort);
         params.set('hideTraps', String(nextFilters.hideTraps));
         params.set('page', String(targetPage));
         params.set('limit', String(PAGE_SIZE));
@@ -151,18 +193,28 @@ export function JobBoardClient({
         const data = (await res.json()) as {
           jobs: JobListItem[];
           total: number;
+          totalActiveAll?: number;
           trapCount: number;
-          hasMore: boolean;
+          categoryCounts?: Record<string, number>;
+          totalPages?: number;
         };
 
-        setJobs((prev) => (append ? [...prev, ...data.jobs] : data.jobs));
+        setJobs(data.jobs);
         setTotal(data.total);
         setTrapCount(data.trapCount);
-        setHasMore(data.hasMore);
+        if (data.categoryCounts) {
+          setCategoryCounts(data.categoryCounts);
+        }
+        if (typeof data.totalActiveAll === 'number') {
+          setTotalActiveAll(data.totalActiveAll);
+        }
+        setTotalPages(data.totalPages ?? Math.max(1, Math.ceil(data.total / PAGE_SIZE)));
         setPage(targetPage);
+        if (scrollToTop && boardTopRef.current) {
+          boardTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       } finally {
         setLoading(false);
-        setLoadingMore(false);
       }
     },
     []
@@ -175,27 +227,42 @@ export function JobBoardClient({
       firstFetchSkipped.current = false;
       return;
     }
-    syncUrlParams(query, filters);
+    syncUrlParams(query, filters, sort, page);
     const timer = setTimeout(() => {
-      void fetchJobs(query, filters, 1, false);
+      void fetchJobs(query, filters, sort, page, false);
     }, 220);
     return () => clearTimeout(timer);
-  }, [filters, query, hydrated, fetchJobs, syncUrlParams]);
+  }, [filters, query, sort, page, hydrated, fetchJobs, syncUrlParams]);
+
+  const handleFilterChange = useCallback((next: JobFilters) => {
+    setPage(1);
+    setFilters(next);
+  }, []);
 
   const handleHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const nextFilters = { ...filters, location: heroLocation };
+    setPage(1);
     setFilters(nextFilters);
-    syncUrlParams(query, nextFilters);
-    void fetchJobs(query, nextFilters, 1, false);
+    syncUrlParams(query, nextFilters, sort, 1);
+    void fetchJobs(query, nextFilters, sort, 1, false);
+  };
+
+  const handlePageSelect = (targetPage: number) => {
+    if (targetPage < 1 || targetPage > totalPages || targetPage === page) return;
+    setPage(targetPage);
+    syncUrlParams(query, filters, sort, targetPage);
+    void fetchJobs(query, filters, sort, targetPage, true);
   };
 
   const handleReset = () => {
     setQuery('');
     setHeroLocation('All');
+    setSort('newest');
+    setPage(1);
     setFilters(DEFAULT_FILTERS);
     window.history.replaceState(null, '', '/');
-    void fetchJobs('', DEFAULT_FILTERS, 1, false);
+    void fetchJobs('', DEFAULT_FILTERS, 'newest', 1, false);
   };
 
   const activeFilterCount =
@@ -205,6 +272,10 @@ export function JobBoardClient({
     (filters.ats !== 'all' ? 1 : 0) +
     (filters.freshness !== 'all' ? 1 : 0) +
     (!filters.hideTraps ? 1 : 0);
+
+  const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeEnd = total === 0 ? 0 : (page - 1) * PAGE_SIZE + jobs.length;
+  const pageWindow = buildPageWindow(page, totalPages);
 
   return (
     <div className="relative z-10 mx-auto max-w-7xl px-4 pb-20 pt-6 sm:px-6 sm:pt-8">
@@ -227,7 +298,7 @@ export function JobBoardClient({
       <section className="mx-auto mb-8 max-w-3xl text-center sm:mb-10">
         <div className="pill-verified mb-4 inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-medium">
           <span className="h-2 w-2 rounded-full bg-[#34D399] shadow-[0_0_8px_#34D399]" />
-          <span className="font-mono">{total}</span>
+          <span className="font-mono">{totalActiveAll}</span>
           <span>Live Direct-ATS Fresher Roles</span>
           {dataSource === 'local' ? (
             <span className="ml-1 rounded bg-[rgba(9,11,20,0.45)] px-1.5 py-0.5 font-mono text-[10px] text-[#94A3B8]">
@@ -256,8 +327,11 @@ export function JobBoardClient({
             <input
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search role, company, or skill..."
+              onChange={(e) => {
+                setPage(1);
+                setQuery(e.target.value);
+              }}
+              placeholder="Search role, company, or sector..."
               className="dark-input h-10 w-full rounded-lg border-transparent bg-transparent pl-9 pr-3 text-sm focus:border-transparent focus:shadow-none"
             />
           </div>
@@ -267,6 +341,7 @@ export function JobBoardClient({
             onChange={(e) => {
               const loc = e.target.value;
               setHeroLocation(loc);
+              setPage(1);
               setFilters((prev) => ({ ...prev, location: loc }));
             }}
             className="dark-input h-10 rounded-lg px-3 text-xs sm:w-40"
@@ -326,19 +401,24 @@ export function JobBoardClient({
       </div>
 
       {/* Main Board: Sticky Sidebar (desktop) + 2-Column Job Grid */}
-      <div className="flex flex-col gap-6 lg:flex-row">
+      <div ref={boardTopRef} className="flex flex-col gap-6 scroll-mt-24 lg:flex-row">
         <FilterSidebar
           filters={filters}
-          onChange={setFilters}
+          onChange={handleFilterChange}
           onReset={handleReset}
           hiddenTrapCount={trapCount}
+          categoryCounts={categoryCounts}
+          totalActiveAll={totalActiveAll}
         />
 
         <main className="min-w-0 flex-1">
-          <div className="mb-4 hidden items-center justify-between lg:flex">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-[#94A3B8]">
               Showing{' '}
-              <span className="font-mono font-semibold text-[#F8FAFC]">{jobs.length}</span> of{' '}
+              <span className="font-mono font-semibold text-[#F8FAFC]">
+                {rangeStart}–{rangeEnd}
+              </span>{' '}
+              of{' '}
               <span className="font-mono font-semibold text-[#F8FAFC]">{total}</span>{' '}
               direct-ATS roles
               {filters.hideTraps && trapCount > 0 ? (
@@ -347,9 +427,32 @@ export function JobBoardClient({
                 </span>
               ) : null}
             </p>
-            {loading ? (
-              <span className="font-mono text-[11px] text-[#22D3EE]">Updating...</span>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {loading ? (
+                <span className="font-mono text-[11px] text-[#22D3EE]">Updating...</span>
+              ) : null}
+              <label
+                htmlFor="job-sort"
+                className="inline-flex items-center gap-1 text-[11px] text-[#64748B]"
+              >
+                <ArrowUpDown className="h-3 w-3" />
+                <span className="hidden sm:inline">Sort</span>
+              </label>
+              <select
+                id="job-sort"
+                value={sort}
+                onChange={(e) => {
+                  const nextSort =
+                    e.target.value === 'company_asc' ? 'company_asc' : 'newest';
+                  setPage(1);
+                  setSort(nextSort);
+                }}
+                className="dark-input h-8 rounded-lg px-2.5 text-[11px]"
+              >
+                <option value="newest" className="bg-[#090B14]">Newest First</option>
+                <option value="company_asc" className="bg-[#090B14]">Company A–Z</option>
+              </select>
+            </div>
           </div>
 
           {loading ? (
@@ -385,25 +488,63 @@ export function JobBoardClient({
                 ))}
               </div>
 
-              {hasMore ? (
-                <div className="mt-8 flex justify-center">
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    disabled={loadingMore}
-                    onClick={() => void fetchJobs(query, filters, page + 1, true)}
-                    className="min-w-[200px]"
-                  >
-                    {loadingMore ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin text-[#22D3EE]" />
-                        Loading more...
-                      </>
-                    ) : (
-                      `Load More Roles (${total - jobs.length} left)`
+              {totalPages > 1 ? (
+                <nav
+                  aria-label="Job results pagination"
+                  className="mt-8 flex flex-col items-center justify-between gap-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[rgba(15,19,34,0.6)] px-4 py-3 sm:flex-row"
+                >
+                  <p className="font-mono text-[11px] text-[#94A3B8]">
+                    Page <span className="font-semibold text-[#F8FAFC]">{page}</span> of{' '}
+                    <span className="font-semibold text-[#F8FAFC]">{totalPages}</span>
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={page <= 1 || loading}
+                      onClick={() => handlePageSelect(page - 1)}
+                      className="h-8 gap-1 px-2.5 text-xs"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Prev
+                    </Button>
+                    {pageWindow.map((item, idx) =>
+                      item === 'ellipsis' ? (
+                        <span
+                          key={`el-${idx}`}
+                          className="px-1.5 font-mono text-xs text-[#64748B]"
+                        >
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => handlePageSelect(item)}
+                          disabled={loading}
+                          aria-current={item === page ? 'page' : undefined}
+                          className={`h-8 min-w-[32px] rounded-md border px-2 font-mono text-xs transition-colors ${
+                            item === page
+                              ? 'border-[rgba(99,102,241,0.6)] bg-[rgba(99,102,241,0.22)] font-semibold text-[#F8FAFC]'
+                              : 'border-[rgba(255,255,255,0.09)] bg-[rgba(9,11,20,0.5)] text-[#94A3B8] hover:text-[#F8FAFC]'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      )
                     )}
-                  </Button>
-                </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={page >= totalPages || loading}
+                      onClick={() => handlePageSelect(page + 1)}
+                      className="h-8 gap-1 px-2.5 text-xs"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </nav>
               ) : null}
             </>
           )}
@@ -449,9 +590,11 @@ export function JobBoardClient({
             <div className="flex-1 overflow-y-auto p-4">
               <FilterSidebar
                 filters={filters}
-                onChange={setFilters}
+                onChange={handleFilterChange}
                 onReset={handleReset}
                 hiddenTrapCount={trapCount}
+                categoryCounts={categoryCounts}
+                totalActiveAll={totalActiveAll}
                 inDrawer
               />
             </div>

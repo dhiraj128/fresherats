@@ -36,13 +36,13 @@ import type {
   ScannedJobInfo,
 } from '../content/adapters/generic';
 
-const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
+const PROD_API_BASE = 'https://fresherats.in';
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * Permanently normalizes any stored or incoming API base URL.
  * Any `*.vercel.app` preview/deployment host ALWAYS resolves to the canonical
- * production origin `https://fresherats-f3ee.vercel.app`.
+ * production origin `https://fresherats.in`.
  */
 function normalizeApiBaseUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl ?? '').trim();

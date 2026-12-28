@@ -1,7 +1,9 @@
-"""Modular direct-company ATS fetchers for all 7 supported platforms."""
+"""Modular direct-company ATS fetchers for all 7 supported platforms (with pagination)."""
 
 from __future__ import annotations
 
+import hashlib
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,9 +15,10 @@ from fresher_filter import is_entry_level_title, matches_india_or_remote, strip_
 
 REQUEST_TIMEOUT = 12
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; FresherATS-JobPipeline/2.0)",
+    "User-Agent": "Mozilla/5.0 (compatible; FresherATS-JobPipeline/2.5)",
     "Accept": "application/json",
 }
+MULTI_LOC_RE = re.compile(r"\b\d+\s+locations?\b|\bmultiple\s+locations?\b", re.I)
 
 
 def build_http_session() -> requests.Session:
@@ -25,7 +28,7 @@ def build_http_session() -> requests.Session:
         total=2,
         connect=2,
         read=2,
-        backoff_factor=0.6,
+        backoff_factor=0.5,
         status_forcelist=(429, 500, 502, 503, 504),
         allowed_methods=("GET", "POST"),
         raise_on_status=False,
@@ -35,6 +38,10 @@ def build_http_session() -> requests.Session:
     session.mount("http://", adapter)
     session.headers.update(HEADERS)
     return session
+
+
+def _stable_short_hash(value: str) -> str:
+    return hashlib.sha1(value.encode("utf-8")).hexdigest()[:12]
 
 
 def _epoch_ms_to_iso(value: Any) -> str | None:
@@ -71,6 +78,12 @@ def fetch_greenhouse(
     for item in jobs:
         title = str(item.get("title") or "").strip()
         loc = str((item.get("location") or {}).get("name") or "").strip()
+        # Capture offices array when location is ambiguous or generic
+        offices = item.get("offices") or []
+        if offices and isinstance(offices, list):
+            office_names = [str(o.get("name") or "").strip() for o in offices[:3] if isinstance(o, dict) and o.get("name")]
+            if office_names and not loc:
+                loc = ", ".join(office_names)
         apply_url = str(item.get("absolute_url") or "").strip()
         jd_text = strip_html(str(item.get("content") or ""))
         posted_at = item.get("updated_at") or item.get("first_published")
@@ -108,6 +121,9 @@ def fetch_lever(
         title = str(item.get("text") or "").strip()
         categories = item.get("categories") or {}
         loc = str(categories.get("location") or "").strip()
+        all_locs = categories.get("allLocations") or []
+        if not loc and isinstance(all_locs, list) and all_locs:
+            loc = ", ".join(str(x).strip() for x in all_locs[:3] if x)
         workplace = str(item.get("workplaceType") or "").strip().lower()
         if workplace == "remote" and "remote" not in loc.lower():
             loc = f"{loc} (Remote)".strip() if loc else "Remote"
@@ -192,44 +208,92 @@ def fetch_smartrecruiters(
     slug: str,
     _meta: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], bool, str | None]:
-    url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=100"
-    resp = session.get(url, timeout=REQUEST_TIMEOUT)
-    if not resp.ok:
-        return [], False, f"HTTP {resp.status_code}"
-    content = (resp.json() or {}).get("content", []) or []
+    """Paginated SmartRecruiters fetcher prioritizing country=IN plus 1 global remote sweep."""
+    seen_ids: set[str] = set()
+    raw_items: list[dict[str, Any]] = []
+    any_ok = False
+    last_err: str | None = None
+
+    # Pass 1: all India postings (paginated up to 500)
+    for offset in range(0, 500, 100):
+        url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=IN&limit=100&offset={offset}"
+        resp = session.get(url, timeout=REQUEST_TIMEOUT)
+        if not resp.ok:
+            last_err = f"HTTP {resp.status_code}"
+            break
+        any_ok = True
+        payload = resp.json() or {}
+        content = payload.get("content", []) or []
+        total_found = int(payload.get("totalFound") or 0)
+        for item in content:
+            pid = str(item.get("id") or "")
+            if pid and pid not in seen_ids:
+                seen_ids.add(pid)
+                raw_items.append(item)
+        if len(content) < 100 or offset + len(content) >= total_found:
+            break
+
+    # Pass 2: 200 latest global postings to catch Global/APAC remote fresher roles
+    for offset in (0, 100):
+        url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=100&offset={offset}"
+        resp = session.get(url, timeout=REQUEST_TIMEOUT)
+        if not resp.ok:
+            if not any_ok:
+                last_err = f"HTTP {resp.status_code}"
+            break
+        any_ok = True
+        payload = resp.json() or {}
+        content = payload.get("content", []) or []
+        total_found = int(payload.get("totalFound") or 0)
+        for item in content:
+            pid = str(item.get("id") or "")
+            if pid and pid not in seen_ids:
+                seen_ids.add(pid)
+                raw_items.append(item)
+        if len(content) < 100 or offset + len(content) >= total_found:
+            break
+
+    if not any_ok:
+        return [], False, last_err or "smartrecruiters unreachable"
+
     results: list[dict[str, Any]] = []
-    for item in content:
-        posting_id = item.get("id")
+    detail_fetched = 0
+    for item in raw_items:
+        posting_id = str(item.get("id") or "").strip()
         title = str(item.get("name") or "").strip()
         loc_obj = item.get("location") or {}
         loc = _location_from_sr(loc_obj if isinstance(loc_obj, dict) else {})
         if not title or not posting_id:
             continue
 
-        # Only fetch full detail payload for India/Remote + entry-level matches
         eligible_loc, _ = matches_india_or_remote(loc)
-        if not (eligible_loc and is_entry_level_title(title)):
+        if not eligible_loc:
+            continue
+        # Only pull full JD detail for plausible non-senior entry-level titles
+        if not is_entry_level_title(title):
             continue
 
         jd_text = ""
         apply_url = f"https://jobs.smartrecruiters.com/{slug}/{posting_id}"
-        try:
-            detail_resp = session.get(
-                f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{posting_id}",
-                timeout=REQUEST_TIMEOUT,
-            )
-            if detail_resp.ok:
-                detail = detail_resp.json() or {}
-                apply_url = str(detail.get("applyUrl") or apply_url).strip()
-                sections = (detail.get("jobAd") or {}).get("sections") or {}
-                parts = [
-                    str((sections.get(key) or {}).get("text") or "")
-                    for key in ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
-                    if isinstance(sections.get(key), dict)
-                ]
-                jd_text = strip_html(" ".join(parts))
-        except Exception:
-            pass
+        if detail_fetched < 60:
+            try:
+                detail_resp = session.get(
+                    f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{posting_id}",
+                    timeout=REQUEST_TIMEOUT,
+                )
+                detail_fetched += 1
+                if detail_resp.ok:
+                    detail = detail_resp.json() or {}
+                    apply_url = str(detail.get("postingUrl") or detail.get("applyUrl") or apply_url).strip()
+                    sections = (detail.get("jobAd") or {}).get("sections") or {}
+                    parts = [
+                        str((sections.get(key) or {}).get("text") or "")
+                        for key in ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
+                        if isinstance(sections.get(key), dict)
+                    ]
+                    jd_text = strip_html(" ".join(parts))
+            except Exception:
+                pass
 
         results.append(
             {
@@ -268,7 +332,7 @@ def fetch_workable(
             loc = f"{loc} (Remote)".strip() if loc else "Remote"
         apply_url = str(item.get("url") or item.get("application_url") or "").strip()
         jd_text = strip_html(str(item.get("description") or ""))
-        shortcode = item.get("shortcode") or item.get("id") or hash(apply_url)
+        shortcode = item.get("shortcode") or item.get("id") or _stable_short_hash(apply_url)
         if title and apply_url:
             results.append(
                 {
@@ -336,6 +400,9 @@ def fetch_workday(
     slug: str,
     meta: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], bool, str | None]:
+    """Paginated Workday fetcher for India/Remote fresher roles across multiple targeted keywords.
+    Verifies multi-location cards ('2 Locations') via detail JSON instead of silently dropping them.
+    """
     wd_instance = str(meta.get("wd_instance") or "").strip()
     site_id = str(meta.get("site_id") or "").strip()
     if not wd_instance or not site_id:
@@ -343,75 +410,131 @@ def fetch_workday(
 
     base_host = f"https://{slug}.{wd_instance}.myworkdayjobs.com"
     list_url = f"{base_host}/wday/cxs/{slug}/{site_id}/jobs"
-    queries = ("India", "intern", "graduate", "fresher")
+    # (searchText, max_offset) — India paginated up to 180, targeted entry-level sweeps up to 60–80
+    query_plan = (
+        ("India", 160),
+        ("India intern", 60),
+        ("India graduate", 60),
+        ("India trainee", 40),
+        ("India fresher", 40),
+        ("India analyst", 60),
+        ("India associate", 60),
+        ("India engineer", 40),
+    )
     seen_paths: set[str] = set()
     results: list[dict[str, Any]] = []
     any_ok = False
     last_err: str | None = None
+    detail_fetched = 0
+    max_details = 55
 
-    for search_text in queries:
-        try:
-            resp = session.post(
-                list_url,
-                json={
-                    "appliedFacets": {},
-                    "limit": 20,
-                    "offset": 0,
-                    "searchText": search_text,
-                },
-                timeout=REQUEST_TIMEOUT,
-            )
-            if not resp.ok:
-                last_err = f"HTTP {resp.status_code}"
-                continue
-            any_ok = True
-            postings = (resp.json() or {}).get("jobPostings", []) or []
-        except Exception as exc:
-            last_err = str(exc)
-            continue
-
-        for item in postings:
-            ext_path = str(item.get("externalPath") or "").strip()
-            title = str(item.get("title") or "").strip()
-            loc = str(item.get("locationsText") or "").strip()
-            if not ext_path or not title or ext_path in seen_paths:
-                continue
-            seen_paths.add(ext_path)
-
-            eligible_loc, _ = matches_india_or_remote(loc)
-            if not (eligible_loc and is_entry_level_title(title)):
-                continue
-
-            apply_url = f"{base_host}/en-US/{site_id}{ext_path}"
-            jd_text = ""
-            posted_at = None
+    for search_text, max_offset in query_plan:
+        for offset in range(0, max_offset + 1, 20):
             try:
-                detail_resp = session.get(
-                    f"{base_host}/wday/cxs/{slug}/{site_id}{ext_path}",
+                resp = session.post(
+                    list_url,
+                    json={
+                        "appliedFacets": {},
+                        "limit": 20,
+                        "offset": offset,
+                        "searchText": search_text,
+                    },
                     timeout=REQUEST_TIMEOUT,
                 )
-                if detail_resp.ok:
-                    info = (detail_resp.json() or {}).get("jobPostingInfo") or {}
-                    jd_text = strip_html(str(info.get("jobDescription") or ""))
-                    posted_at = info.get("startDate")
-                    apply_url = str(info.get("externalUrl") or apply_url).strip()
-                    if info.get("location"):
-                        loc = str(info.get("location")).strip()
-            except Exception:
-                pass
+                if not resp.ok:
+                    last_err = f"HTTP {resp.status_code}"
+                    break
+                any_ok = True
+                data = resp.json() or {}
+                postings = data.get("jobPostings", []) or []
+                total = int(data.get("total") or 0)
+            except Exception as exc:
+                last_err = str(exc)
+                break
 
-            results.append(
-                {
-                    "external_id": f"wd-{slug}-{abs(hash(ext_path))}",
-                    "ats_type": "workday",
-                    "company_name": company_name,
-                    "title": title,
-                    "location": loc or "India",
-                    "apply_url": apply_url,
-                    "jd_text": jd_text or f"{title} at {company_name} ({loc})",
-                    "posted_at": posted_at,
-                }
-            )
+            for item in postings:
+                ext_path = str(item.get("externalPath") or "").strip()
+                title = str(item.get("title") or "").strip()
+                loc = str(item.get("locationsText") or "").strip()
+                if not ext_path or not title or ext_path in seen_paths:
+                    continue
+                seen_paths.add(ext_path)
+
+                # Fast title filter BEFORE detail GET
+                if not is_entry_level_title(title):
+                    continue
+
+                is_multi_loc = bool(MULTI_LOC_RE.search(loc)) or not loc
+                eligible_loc, _ = matches_india_or_remote(loc)
+                if not eligible_loc and not is_multi_loc:
+                    continue
+
+                if detail_fetched >= max_details:
+                    if not eligible_loc:
+                        continue
+                    apply_url = f"{base_host}/en-US/{site_id}{ext_path}"
+                    results.append(
+                        {
+                            "external_id": f"wd-{slug}-{_stable_short_hash(ext_path)}",
+                            "ats_type": "workday",
+                            "company_name": company_name,
+                            "title": title,
+                            "location": loc or "India",
+                            "apply_url": apply_url,
+                            "jd_text": f"{title} at {company_name} ({loc})",
+                            "posted_at": None,
+                        }
+                    )
+                    continue
+
+                apply_url = f"{base_host}/en-US/{site_id}{ext_path}"
+                jd_text = ""
+                posted_at = None
+                verified_loc = loc
+                try:
+                    detail_resp = session.get(
+                        f"{base_host}/wday/cxs/{slug}/{site_id}{ext_path}",
+                        timeout=REQUEST_TIMEOUT,
+                    )
+                    detail_fetched += 1
+                    if detail_resp.ok:
+                        info = (detail_resp.json() or {}).get("jobPostingInfo") or {}
+                        jd_text = strip_html(str(info.get("jobDescription") or ""))
+                        posted_at = info.get("startDate")
+                        apply_url = str(info.get("externalUrl") or apply_url).strip()
+                        primary_loc = str(info.get("location") or "").strip()
+                        addl_locs = info.get("additionalLocations") or []
+                        addl_strs = [str(x).strip() for x in addl_locs[:5] if x]
+                        combined_locs = ", ".join(p for p in [primary_loc, *addl_strs] if p)
+                        if combined_locs:
+                            # Prefer showing the India location first if multi-location
+                            india_only = [
+                                p for p in [primary_loc, *addl_strs]
+                                if p and matches_india_or_remote(p)[0]
+                            ]
+                            verified_loc = india_only[0] if india_only else combined_locs
+                except Exception:
+                    pass
+
+                final_eligible, _ = matches_india_or_remote(verified_loc)
+                if not final_eligible:
+                    continue
+
+                results.append(
+                    {
+                        "external_id": f"wd-{slug}-{_stable_short_hash(ext_path)}",
+                        "ats_type": "workday",
+                        "company_name": company_name,
+                        "title": title,
+                        "location": verified_loc or "India",
+                        "apply_url": apply_url,
+                        "jd_text": jd_text or f"{title} at {company_name} ({verified_loc})",
+                        "posted_at": posted_at,
+                    }
+                )
+
+            if len(postings) < 20 or (total > 0 and offset + len(postings) >= total):
+                break
 
     if not any_ok:
         return [], False, last_err or "workday unreachable"

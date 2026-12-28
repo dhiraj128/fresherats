@@ -54,6 +54,8 @@ interface FilterSidebarProps {
   onChange: (next: JobFilters) => void;
   onReset: () => void;
   hiddenTrapCount: number;
+  categoryCounts: Record<string, number>;
+  totalActiveAll: number;
   inDrawer?: boolean;
 }
 
@@ -62,6 +64,8 @@ export function FilterSidebar({
   onChange,
   onReset,
   hiddenTrapCount,
+  categoryCounts,
+  totalActiveAll,
   inDrawer = false,
 }: FilterSidebarProps) {
   return (
@@ -69,7 +73,7 @@ export function FilterSidebar({
       className={cn(
         inDrawer
           ? 'w-full space-y-4'
-          : 'glass-surface hidden h-fit w-[260px] shrink-0 rounded-xl p-4 lg:sticky lg:top-20 lg:block'
+          : 'glass-surface hidden h-fit w-[268px] shrink-0 rounded-xl p-4 lg:sticky lg:top-20 lg:block'
       )}
     >
       {!inDrawer ? (
@@ -136,27 +140,38 @@ export function FilterSidebar({
         </div>
       </div>
 
-      {/* Role Category */}
+      {/* 8 Sectors with live DB counts */}
       <div className="mb-4">
         <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-          Role Category
+          Sectors (8 Verified)
         </label>
         <div className="flex flex-col gap-0.5">
           {ROLE_CATEGORIES.map((cat) => {
             const active = filters.category === cat;
+            const count = cat === 'All' ? totalActiveAll : (categoryCounts[cat] ?? 0);
             return (
               <button
                 key={cat}
                 type="button"
                 onClick={() => onChange({ ...filters, category: cat })}
                 className={cn(
-                  'rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
+                  'flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors',
                   active
                     ? 'bg-[rgba(99,102,241,0.18)] font-medium text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.4)]'
                     : 'text-[#94A3B8] hover:bg-[rgba(255,255,255,0.04)] hover:text-[#F8FAFC]'
                 )}
               >
-                {cat}
+                <span className="truncate">{cat}</span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none',
+                    active
+                      ? 'bg-[rgba(99,102,241,0.35)] text-[#E0E7FF]'
+                      : 'bg-[rgba(255,255,255,0.06)] text-[#94A3B8]'
+                  )}
+                >
+                  {count}
+                </span>
               </button>
             );
           })}

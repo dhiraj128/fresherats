@@ -1,15 +1,15 @@
-name: Sync Direct-ATS Fresher Jobs
+name: Scrape Direct-ATS Fresher Jobs
 
 on:
   schedule:
-    # Every 6 hours UTC
-    - cron: '0 */6 * * *'
+    # Twice daily at 02:00 and 14:00 UTC (07:30 and 19:30 IST)
+    - cron: '0 2,14 * * *'
   workflow_dispatch:
 
 jobs:
-  sync-jobs:
+  scrape-jobs:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -26,10 +26,10 @@ jobs:
         working-directory: services/job-scraper
         run: pip install -r requirements.txt
 
-      - name: Run 7-ATS job sync pipeline
+      - name: Run 7-ATS direct-company job sync pipeline
         working-directory: services/job-scraper
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python sync_jobs.py
+        run: python sync_jobs.py --max-gemini-calls 120

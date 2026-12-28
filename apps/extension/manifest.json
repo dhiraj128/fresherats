@@ -11,7 +11,8 @@
     "tabs"
   ],
   "host_permissions": [
-    "https://fresherats-f3ee.vercel.app/*",
+    "https://fresherats.in/*",
+    "https://www.fresherats.in/*",
     "https://*.vercel.app/*",
     "*://boards.greenhouse.io/*",
     "*://job-boards.greenhouse.io/*",
@@ -26,9 +27,9 @@
   "externally_connectable": {
     "matches": [
       "http://localhost:3000/*",
-      "https://fresherats-f3ee.vercel.app/*",
-      "https://*.vercel.app/*",
-      "https://*.apnagaonbazaar.in/*"
+      "https://fresherats.in/*",
+      "https://www.fresherats.in/*",
+      "https://*.vercel.app/*"
     ]
   },
   "action": {

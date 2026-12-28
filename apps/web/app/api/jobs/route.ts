@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import type { JobListItem } from '@fresher-ats/shared';
+import { ROLE_CATEGORIES, type JobListItem } from '@fresher-ats/shared';
+import { fetchSectorCounts, emptySectorCounts } from '@/lib/job-counts';
 import { SAMPLE_JOBS } from '@/lib/sample-data';
 import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
 
@@ -23,6 +24,7 @@ export async function GET(request: Request) {
   const location = (searchParams.get('location') ?? '').trim().toLowerCase();
   const ats = (searchParams.get('ats') ?? 'all').trim().toLowerCase();
   const freshness = (searchParams.get('freshness') ?? 'all').trim().toLowerCase();
+  const sort = (searchParams.get('sort') ?? 'newest').trim().toLowerCase();
   const hideTrapsParam = searchParams.get('hideTraps');
   const hideTraps = hideTrapsParam === null ? true : hideTrapsParam !== 'false';
   const page = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10) || 1);
@@ -83,27 +85,40 @@ export async function GET(request: Request) {
         );
       }
 
-      const [listRes, trapRes] = await Promise.all([
-        queryBuilder
+      if (sort === 'company_asc') {
+        queryBuilder = queryBuilder
+          .order('company_name', { ascending: true })
           .order('posted_at', { ascending: false, nullsFirst: false })
-          .order('id', { ascending: true })
-          .range(offset, offset + limit - 1),
+          .order('id', { ascending: true });
+      } else {
+        queryBuilder = queryBuilder
+          .order('posted_at', { ascending: false, nullsFirst: false })
+          .order('id', { ascending: true });
+      }
+
+      const [listRes, trapRes, categoryCounts] = await Promise.all([
+        queryBuilder.range(offset, offset + limit - 1),
         supabase
           .from('jobs')
           .select('id', { count: 'exact', head: true })
           .eq('is_active', true)
           .eq('is_true_fresher', false),
+        fetchSectorCounts(supabase, hideTraps),
       ]);
 
       if (!listRes.error && listRes.data) {
         const total = listRes.count ?? listRes.data.length;
+        const totalActiveAll = Object.values(categoryCounts).reduce((sum, n) => sum + n, 0);
         return NextResponse.json(
           {
             jobs: listRes.data as JobListItem[],
             total,
+            totalActiveAll,
             trapCount: trapRes.count ?? 0,
+            categoryCounts,
             page,
             limit,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
             hasMore: offset + listRes.data.length < total,
             source: 'supabase',
           },
@@ -115,6 +130,13 @@ export async function GET(request: Request) {
 
   // Fallback local dataset (used only if Supabase is unconfigured or unreachable)
   const trapCount = SAMPLE_JOBS.filter((j) => !j.is_true_fresher).length;
+  const categoryCounts = emptySectorCounts();
+  for (const j of SAMPLE_JOBS) {
+    if (hideTraps && !j.is_true_fresher) continue;
+    if (ROLE_CATEGORIES.includes(j.role_category as (typeof ROLE_CATEGORIES)[number])) {
+      categoryCounts[j.role_category] = (categoryCounts[j.role_category] ?? 0) + 1;
+    }
+  }
   const qLower = q.toLowerCase();
   const cutoffMs = freshnessCutoffIso ? new Date(freshnessCutoffIso).getTime() : null;
 
@@ -168,17 +190,29 @@ export async function GET(request: Request) {
     return true;
   });
 
+  if (sort === 'company_asc') {
+    filtered.sort((a, b) => a.company_name.localeCompare(b.company_name));
+  } else {
+    filtered.sort((a, b) =>
+      String(b.posted_at ?? '').localeCompare(String(a.posted_at ?? ''))
+    );
+  }
+
   const pageSlice: JobListItem[] = filtered.slice(offset, offset + limit).map(
     ({ jd_text: _omitted, external_id: _e, is_active: _a, created_at: _c, ...rest }) => rest
   );
+  const totalActiveAll = Object.values(categoryCounts).reduce((sum, n) => sum + n, 0);
 
   return NextResponse.json(
     {
       jobs: pageSlice,
       total: filtered.length,
+      totalActiveAll,
       trapCount,
+      categoryCounts,
       page,
       limit,
+      totalPages: Math.max(1, Math.ceil(filtered.length / limit)),
       hasMore: offset + pageSlice.length < filtered.length,
       source: 'local',
     },

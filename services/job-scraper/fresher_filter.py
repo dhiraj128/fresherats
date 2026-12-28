@@ -1,12 +1,14 @@
-"""All-category India/Remote fresher filter, trap/scam detector, dead-link markers, and Gemini verifier."""
+"""All-category India/Remote fresher filter, aggregator blocker, canonical URL dedupe, trap/scam detector, and Gemini verifier."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 from html import unescape
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 INDIA_LOCATION_KEYWORDS = (
     "india",
@@ -32,7 +34,35 @@ INDIA_LOCATION_KEYWORDS = (
     "trivandrum",
     "thiruvananthapuram",
     "visakhapatnam",
+    "vizag",
     "bhubaneswar",
+    "nagpur",
+    "mysuru",
+    "mysore",
+    "vadodara",
+    "surat",
+    "mohali",
+    "lucknow",
+    "thiruvananthapuram",
+    "mangalore",
+    "mangaluru",
+    "nashik",
+    "navi mumbai",
+    "thane",
+    "faridabad",
+    "ghaziabad",
+    "guwahati",
+    "bhopal",
+    "maharashtra",
+    "karnataka",
+    "telangana",
+    "tamil nadu",
+    "haryana",
+    "uttar pradesh",
+    "west bengal",
+    "kerala",
+    "gujarat",
+    "rajasthan",
 )
 
 REMOTE_KEYWORDS = (
@@ -70,9 +100,87 @@ NON_INDIA_REMOTE_EXCLUSIONS = (
     "remote - emea",
     "remote - latam",
     "remote - canada",
+    "remote - amer",
+    "americas only",
+    "us/canada",
 )
 
-# Entry-level / intern / graduate / 0-1 yr title patterns (both Tech and Non-Tech)
+# Strict blocklist of third-party aggregators, middlemen, and paywalled job boards
+BLOCKED_AGGREGATOR_DOMAINS = (
+    "kitjob.in",
+    "surelyremote.com",
+    "naukri.com",
+    "naukrigulf.com",
+    "indeed.com",
+    "indeed.co.in",
+    "internshala.com",
+    "linkedin.com",
+    "glassdoor.com",
+    "glassdoor.co.in",
+    "foundit.in",
+    "monsterindia.com",
+    "monster.com",
+    "shine.com",
+    "apna.co",
+    "wellfound.com",
+    "angel.co",
+    "cutshort.io",
+    "instahyre.com",
+    "unstop.com",
+    "ziprecruiter.com",
+    "simplyhired.com",
+    "simplyhired.co.in",
+    "jooble.org",
+    "talent.com",
+    "adzuna.in",
+    "adzuna.com",
+    "ambitionbox.com",
+    "freshersworld.com",
+    "timesjobs.com",
+    "hirist.tech",
+    "iimjobs.com",
+    "workindia.in",
+    "weekday.works",
+    "jobhai.com",
+    "quikr.com",
+    "olx.in",
+    "hirect.in",
+    "internships.com",
+    "wayup.com",
+    "flexjobs.com",
+    "remoteok.com",
+    "weworkremotely.com",
+    "remotive.com",
+    "himalayas.app",
+    "jobstreet.com",
+    "seek.com.au",
+    "careerbuilder.com",
+)
+
+TRACKING_QUERY_PARAMS = {
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "gh_src",
+    "lever-source",
+    "lever-origin",
+    "ref",
+    "referrer",
+    "source",
+    "src",
+    "from",
+    "trk",
+    "fbclid",
+    "gclid",
+    "mc_cid",
+    "mc_eid",
+    "s",
+    "ii",
+}
+
+# Entry-level / intern / graduate / 0-1 yr title patterns across all 8 sectors
 ENTRY_LEVEL_PATTERNS = (
     r"\bintern\b",
     r"\binternship\b",
@@ -81,23 +189,55 @@ ENTRY_LEVEL_PATTERNS = (
     r"\bgraduate\b",
     r"\bnew\s+grad",
     r"\buniversity\s+grad",
+    r"\buniversity\s+hire",
     r"\bcampus\b",
+    r"\bearly\s+career",
     r"\btrainee\b",
     r"\bapprentice\b",
+    r"\bfellowship\b",
     r"\bjunior\b",
     r"\bassociate\b",
     r"\bsde[\s\-]?1\b",
     r"\bsde[\s\-]?i\b",
     r"\bswe[\s\-]?1\b",
     r"\bswe[\s\-]?i\b",
-    r"\bsoftware\s+engineer\s+i\b",
-    r"\bsoftware\s+developer\s+i\b",
+    r"\bsoftware\s+(?:development\s+)?engineer\s+(?:i|1)\b",
+    r"\bsoftware\s+developer\s+(?:i|1)\b",
+    r"\b(?:engineer|developer|analyst|scientist|consultant|specialist|designer|technician)\s+(?:i|1)\b",
     r"\bentry[\s\-]?level\b",
-    r"\b0[\s\-]?[\-–to]+\s*1\s*(?:yr|year)",
+    r"\b0[\s\-–to]+1\s*(?:yr|yrs|year|years)\b",
     r"\b2025\b",
     r"\b2026\b",
     r"\b2027\b",
+    r"\bsummer\s+analyst\b",
+    r"\bindustrial\s+trainee\b",
+    r"\bca\s+trainee\b",
+    r"\barticleship\b",
+    r"\bg\.e\.t\.?\b",
+    r"\bgraduate\s+engineer\s+trainee\b",
+    r"\bdiploma\s+engineer\s+trainee\b",
+    r"\bmanagement\s+trainee\b",
+    r"\bsdr\b",
+    r"\bbdr\b",
+    r"\bsales\s+development\s+rep",
+    r"\bbusiness\s+development\s+rep",
+    r"\bcustomer\s+support\s+(?:representative|agent|associate|specialist)\b",
+    r"\boperations\s+executive\b",
+    r"\bfinance\s+executive\b",
+    r"\bmarketing\s+executive\b",
+    r"\bhr\s+executive\b",
+    r"\baccount\s+analyst\b",
     r"\banalyst\b",
+)
+
+# Explicit JD phrases that signal 0-1 yr fresher eligibility for clean non-senior titles
+JD_FRESHER_SIGNAL_PATTERNS = (
+    re.compile(r"\b0\s*(?:\-|–|to)\s*1\s*(?:years?|yrs?)\b", re.I),
+    re.compile(r"\bfresh(?:er|\s+grad(?:uate)?s?)\b", re.I),
+    re.compile(r"\bno\s+prior\s+(?:full[\s\-]?time\s+)?experience\b", re.I),
+    re.compile(r"\b(?:2025|2026|2027)\s*(?:batch|pass[\s\-]?out|graduates?|class\s+of)\b", re.I),
+    re.compile(r"\bclass\s+of\s+(?:2025|2026|2027)\b", re.I),
+    re.compile(r"\bentry[\s\-]?level\s+(?:role|position|opportunity|candidates?)\b", re.I),
 )
 
 SENIOR_EXCLUSIONS = (
@@ -118,14 +258,18 @@ SENIOR_EXCLUSIONS = (
     r"\bsde[\s\-]?iii\b",
     r"\bswe[\s\-]?2\b",
     r"\bswe[\s\-]?3\b",
-    r"\bsoftware\s+engineer\s+ii\b",
-    r"\bsoftware\s+engineer\s+iii\b",
+    r"\bsoftware\s+(?:development\s+)?engineer\s+(?:ii|iii|iv|2|3|4|5)\b",
+    r"\b(?:engineer|developer|analyst|scientist|consultant|specialist|associate|designer|technician)\s+(?:ii|iii|iv|v|2|3|4|5)\b",
+    r"\b(?:ii|iii|iv)\b",
     r"\bdistinguished\b",
     r"\bfellow\b",
     r"\bexpert\b",
+    r"\bpartner\b",
+    r"\bteam\s+lead\b",
+    r"\btech\s+lead\b",
 )
 
-# Anti-consultancy / fake spam title guard (legitimate non-tech roles remain allowed)
+# Anti-consultancy / fake spam title guard
 CONSULTANCY_SPAM_EXCLUSIONS = (
     r"pay[\s\-]?to[\s\-]?(?:train|work|apply)",
     r"registration\s+fee",
@@ -210,22 +354,23 @@ SKILL_DICTIONARY: list[tuple[str, list[str]]] = [
     ("CRM / Salesforce", ["salesforce", "hubspot", "crm"]),
     ("SEO", ["seo", "sem", "google analytics"]),
     ("Figma", ["figma"]),
+    ("CAD / SolidWorks", ["autocad", "solidworks", "catia", "matlab", "simulink"]),
+    ("Embedded / VLSI", ["embedded", "verilog", "vlsi", "rtl", "pcb"]),
     ("Accounting / Tally", ["tally", "gaap", "ifrs", "accounting", "reconciliation"]),
     ("Recruiting / ATS", ["sourcing", "recruiting", "talent acquisition"]),
     ("Communication", ["stakeholder management", "communication", "negotiation"]),
 ]
 
+# Exact 8 FresherATS sectors
 VALID_CATEGORIES = {
     "Software Engineering",
     "Data & Analytics",
     "AI & ML",
+    "Cloud, DevOps & QA",
     "Product & Design",
-    "DevOps & Cloud",
-    "Sales & Business",
-    "Marketing & Growth",
-    "Finance & Legal",
-    "HR & Operations",
-    "General Fresher",
+    "Finance, Risk & Legal",
+    "Business, Ops & Marketing",
+    "Core Engineering & Internships",
 }
 
 
@@ -238,8 +383,67 @@ def strip_html(raw: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def is_direct_ats_url(url: str) -> bool:
+    """Reject empty, non-HTTP, and all blocked third-party aggregator / middleman domains."""
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    for blocked in BLOCKED_AGGREGATOR_DOMAINS:
+        if host == blocked or host.endswith(f".{blocked}"):
+            return False
+    return True
+
+
+def canonicalize_apply_url(url: str) -> str:
+    """Strip tracking query params, fragments, and trailing slashes for strict URL deduplication."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+        scheme = (parsed.scheme or "https").lower()
+        netloc = (parsed.netloc or "").lower()
+        if netloc.endswith(":443") and scheme == "https":
+            netloc = netloc[:-4]
+        elif netloc.endswith(":80") and scheme == "http":
+            netloc = netloc[:-3]
+        path = re.sub(r"/{2,}", "/", parsed.path or "/")
+        if len(path) > 1 and path.endswith("/"):
+            path = path[:-1]
+        clean_params = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=False)
+            if k.lower() not in TRACKING_QUERY_PARAMS
+            and not k.lower().startswith("utm_")
+        ]
+        clean_params.sort()
+        query = urlencode(clean_params)
+        return urlunparse((scheme, netloc, path, "", query, ""))
+    except Exception:
+        return raw
+
+
+def dedupe_signature(company_name: str, title: str, location: str) -> str:
+    """Canonical SHA-1 hash of (company, normalized title, normalized location)."""
+    def _norm(val: str) -> str:
+        s = re.sub(r"[^a-z0-9]+", " ", (val or "").lower()).strip()
+        return re.sub(r"\s+", " ", s)
+
+    key = f"{_norm(company_name)}|{_norm(title)}|{_norm(location)}"
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()
+
+
 def matches_india_or_remote(location: str) -> tuple[bool, bool]:
-    """Return (is_eligible, is_remote) for strict India cities or Global/India Remote."""
+    """Return (is_eligible, is_remote) for strict India cities or Global/India/APAC Remote."""
     loc = (location or "").lower()
     is_remote = any(kw in loc for kw in REMOTE_KEYWORDS)
     india_pattern = r"\b(" + "|".join(re.escape(k) for k in INDIA_LOCATION_KEYWORDS) + r")\b"
@@ -250,11 +454,10 @@ def matches_india_or_remote(location: str) -> tuple[bool, bool]:
         if any(phrase in loc for phrase in NON_INDIA_REMOTE_EXCLUSIONS):
             return False, True
         if re.search(
-            r"(,\s*(us|uk|ca|de|fr|it|es|nl|pl|se|swe|au|br|mx|sg|jp|ie)\b|\bamer\b|\bemea\b|\blatam\b|\bapac\b)",
+            r"(,\s*(us|uk|ca|de|fr|it|es|nl|pl|se|swe|au|br|mx|sg|jp|ie)\b|\bamer\b|\bemea\b|\blatam\b)",
             loc,
         ):
-            if not re.search(r"\bapac\b", loc):
-                return False, True
+            return False, True
         non_india_countries = (
             "united states", "usa", "canada", "germany", "france", "spain", "italy",
             "netherlands", "brazil", "mexico", "argentina", "poland", "ireland",
@@ -265,9 +468,10 @@ def matches_india_or_remote(location: str) -> tuple[bool, bool]:
             "berlin", "paris", "dublin", "amsterdam", "toronto", "vancouver",
             "tokyo", "sydney", "zurich", "stockholm", "california", "texas",
             "indiana", "indianapolis", "milan", "munich", "madrid", "atlanta",
+            "indonesia", "vietnam", "malaysia", "thailand", "taiwan", "korea",
         )
         if any(country in loc for country in non_india_countries) and not any(
-            g in loc for g in ("global", "worldwide", "anywhere")
+            g in loc for g in ("global", "worldwide", "anywhere", "apac")
         ):
             return False, True
         return True, True
@@ -275,91 +479,100 @@ def matches_india_or_remote(location: str) -> tuple[bool, bool]:
 
 
 def is_entry_level_title(title: str, jd_text: str = "") -> bool:
-    """Allow all legitimate entry-level fresher roles (Tech & Non-Tech); block senior & consultancy spam."""
+    """Allow genuine 0–1 yr fresher roles (Tech & Non-Tech); strictly block senior & consultancy spam."""
     t = (title or "").lower()
     if any(re.search(pat, t) for pat in SENIOR_EXCLUSIONS):
         return False
     if any(re.search(pat, t) for pat in CONSULTANCY_SPAM_EXCLUSIONS):
         return False
-    return any(re.search(pat, t) for pat in ENTRY_LEVEL_PATTERNS)
+    if any(re.search(pat, t) for pat in ENTRY_LEVEL_PATTERNS):
+        return True
+    # Secondary JD check ONLY if title didn't match senior/spam exclusions
+    if jd_text:
+        snippet = jd_text[:2200]
+        if any(p.search(snippet) for p in JD_FRESHER_SIGNAL_PATTERNS):
+            return True
+    return False
 
 
 def classify_role_category(title: str, jd_text: str = "") -> str:
-    """Categorize every fresher role cleanly across 9 domains + General Fresher.
-    NEVER blindly defaults non-tech roles into Software Engineering.
-    """
+    """Categorize every role cleanly into the exact 8 FresherATS sectors."""
     title_l = (title or "").lower()
 
-    # Check Finance & Legal, HR & Operations, Sales, Marketing BEFORE broad keywords so
-    # e.g. "CA Industrial Trainee" or "Corporate Accounting Analyst" never hits Software/Data.
+    # 1. Finance, Risk & Legal
     if re.search(
-        r"(chartered\s+accountant|\bca\b|\blegal\b|\bcounsel\b|\battorney\b|\bparalegal\b|\btax\b|\baudit\b|\baccounting\b|\baccountant\b|\bfinance\b|\bfinancial\b|accounts\s+payable|controllership|investment\s+banking|wealth\s+management|\bcompliance\b|\bgrc\b|\binsurance\b|\brisk\s+regulations?\b|private\s+financing|cash\s+management)",
+        r"(chartered\s+accountant|\bca\b|\blegal\b|\bcounsel\b|\battorney\b|\bparalegal\b|\btax\b|\baudit\b|\baccounting\b|\baccountant\b|accounts\s+payable|accounts\s+receivable|controllership|\bfinance\b|\bfinancial\b|investment\s+banking|wealth\s+management|\bcompliance\b|\bgrc\b|\binsurance\b|\brisk\b|\bfraud\b|\bcredit\b|treasury|underwrit|actuar|anti[\s\-]?money|aml\b|\bkyc\b|regulatory|payroll|billing|pricing\s+analyst|cash\s+management|private\s+financing|fund\s+accounting|valuation|equity\s+research)",
         title_l,
     ):
-        return "Finance & Legal"
+        return "Finance, Risk & Legal"
 
+    # 2. Core Engineering & Internships (hardware/mech/elec/semiconductor/embedded/generic campus internships)
     if re.search(
-        r"(talent\s+acquisition|\brecruiter\b|\brecruiting\b|human\s+resources|\bhr\b|people\s+partner|people\s+operations|people\s+support|people\s+experience|customer\s+support|customer\s+service|technical\s+support|\bcst\b|tele[\s\-]?caller|supply\s+chain|\blogistics\b|\bprocurement\b|\bpayroll\b|resolutions\s+associate|product\s+support|operations\s+associate|service\s+operation|fraud\s+operations|credit\s+risk\s+operations|deal\s+operations|monetization\s+operations|public\s+sector\s+delivery|office\s+coordinator|admin\b)",
+        r"(mechanical|electrical|electronics|civil\s+engineer|chemical\s+engineer|industrial\s+engineer|manufacturing|hardware|embedded|firmware|vlsi|\brtl\b|\bpcb\b|semiconductor|silicon|\basic\b|\bfpga\b|verification\s+engineer|physical\s+design|analog\s+design|automotive|powertrain|robotics|mechatronics|aerospace|avionics|thermal|structural|hvac|instrumentation|maintenance\s+engineer|field\s+service|commissioning|plant\s+engineer|process\s+engineer|cad\s+engineer|rf\s+engineer|optical|battery|supply\s+chain\s+engineer|quality\s+engineer(?!.*software))",
         title_l,
     ):
-        return "HR & Operations"
+        return "Core Engineering & Internships"
 
+    # 3. AI & ML
     if re.search(
-        r"(\bsales\b|business\s+development|\bbdr\b|\bsdr\b|account\s+executive|account\s+associate|partnerships|customer\s+success|revenue|business\s+growth|\bsmb\b)",
-        title_l,
-    ):
-        return "Sales & Business"
-
-    if re.search(
-        r"(\bmarketing\b|\bbrand\b|\bcopywriter\b|content\s+writer|social\s+media|\bseo\b|\bsem\b|user\s+growth|field\s+marketing|demand\s+gen|communications|\bpr\b)",
-        title_l,
-    ):
-        return "Marketing & Growth"
-
-    if re.search(
-        r"(machine\s+learning|\bml\b|\bai\b|\bgenai\b|\bllm\b|\bnlp\b|deep\s+learning|computer\s+vision|data\s+scien)",
+        r"(machine\s+learning|\bml\b|\bai\b|\bgenai\b|\bllm\b|\bnlp\b|deep\s+learning|computer\s+vision|data\s+scien|research\s+scientist|applied\s+scientist|prompt\s+engineer|reinforcement\s+learning|speech\s+engineer|ai\s+safety)",
         title_l,
     ):
         return "AI & ML"
 
+    # 4. Data & Analytics
     if re.search(
-        r"(data\s+analyst|data\s+engineer|analytics|business\s+intelligence|\bbi\b|business\s+analyst|system\s+analyst|workday\s+analyst|sql\s+analyst|risk\s+analyst|quantitative)",
+        r"(data\s+analyst|data\s+engineer|analytics|business\s+intelligence|\bbi\b|business\s+analyst|system\s+analyst|workday\s+analyst|sql\s+analyst|quantitative|\bquant\b|reporting\s+analyst|research\s+analyst|market\s+research|insights\s+analyst|etl\b|data\s+ops|data\s+governance|data\s+management|data\s+quality|statistical|economist|pricing\s+analytics)",
         title_l,
     ):
         return "Data & Analytics"
 
+    # 5. Cloud, DevOps & QA
     if re.search(
-        r"(devops|\bsre\b|\bcloud\b|infrastructure|platform\s+engineer|kubernetes|cyber\s*security|security\s+engineer)",
+        r"(devops|\bsre\b|site\s+reliability|\bcloud\b|infrastructure|platform\s+engineer|kubernetes|cyber\s*security|infosec|security\s+engineer|security\s+analyst|\bsoc\b|network\s+engineer|systems?\s+administrator|sysadmin|linux\s+engineer|release\s+engineer|build\s+engineer|observability|\bqa\b|\bsdet\b|quality\s+assurance|software\s+test|test\s+engineer|testing\s+engineer|automation\s+test|test\s+automation|performance\s+test|manual\s+test|verification\s+and\s+validation|it\s+support|technical\s+support\s+engineer|solutions?\s+engineer|implementation\s+engineer|database\s+admin|\bdba\b)",
         title_l,
     ):
-        return "DevOps & Cloud"
+        return "Cloud, DevOps & QA"
 
+    # 6. Product & Design
     if re.search(
-        r"(product\s+manage|product\s+design|ui\s*/\s*ux|\bux\b|ui\s+design|graphic\s+design|\bdesigner\b)",
+        r"(product\s+manage|product\s+owner|product\s+analyst|product\s+design|product\s+ops|ui\s*/\s*ux|\bux\b|ui\s+design|graphic\s+design|visual\s+design|interaction\s+design|brand\s+design|motion\s+design|content\s+design|design\s+system|user\s+research|\bdesigner\b|\bart\s+direct|video\s+editor|illustrator|creative\s+intern)",
         title_l,
     ):
         return "Product & Design"
 
+    # 7. Business, Ops & Marketing
     if re.search(
-        r"(\bsoftware\b|frontend|front[\s\-]?end|backend|back[\s\-]?end|full[\s\-]?stack|\bdeveloper\b|\bprogrammer\b|\bsde\b|\bswe\b|\bmobile\b|\bandroid\b|\bios\b|\bqa\b|\bsdet\b|\btest(?:ing|er)?\b|\bautomation\b|systems\s+engineer|database\s+engineer|search\s+.*engineer|research\s+.*intern|web\s+engineer|engineer)",
+        r"(talent\s+acquisition|\brecruiter\b|\brecruiting\b|human\s+resources|\bhr\b|people\s+partner|people\s+operations|people\s+support|people\s+experience|customer\s+support|customer\s+service|customer\s+success|customer\s+care|client\s+support|client\s+service|technical\s+support(?!\s+engineer)|\bcst\b|tele[\s\-]?caller|supply\s+chain|\blogistics\b|\bprocurement\b|resolutions\s+associate|product\s+support|operations|service\s+operation|deal\s+desk|public\s+sector\s+delivery|office\s+coordinator|\badmin\b|\bsales\b|business\s+development|\bbdr\b|\bsdr\b|account\s+executive|account\s+associate|account\s+manager|partnerships|revenue|\bsmb\b|inside\s+sales|enterprise\s+sales|\bmarketing\b|\bbrand\b|\bcopywriter\b|content\s+writer|social\s+media|\bseo\b|\bsem\b|growth\b|demand\s+gen|communications|\bpr\b|public\s+relations|community\s+manage|events?\s+|digital\s+media|campaign|merchandising|category\s+associate|catalog|store\s+ops|project\s+coordinator|program\s+coordinator|pmo\b|consulting|consultant|strategy|business\s+associate|general\s+management|founder'?s?\s+office|onboarding|trust\s+&\s+safety|content\s+moderator|vendor\s+manage)",
+        title_l,
+    ):
+        return "Business, Ops & Marketing"
+
+    # 8. Software Engineering
+    if re.search(
+        r"(\bsoftware\b|frontend|front[\s\-]?end|backend|back[\s\-]?end|full[\s\-]?stack|\bdeveloper\b|\bprogrammer\b|\bsde\b|\bswe\b|\bmobile\b|\bandroid\b|\bios\b|flutter|react\s+native|web\s+engineer|systems?\s+engineer|database\s+engineer|search\s+.*engineer|application\s+engineer|integration\s+engineer|developer\s+experience|dx\s+engineer|devrel|developer\s+advocate|member\s+of\s+technical\s+staff|\bmts\b|solutions?\s+developer|api\s+engineer|compiler|graphics\s+engineer|game\s+engineer|blockchain|web3|solidity|salesforce\s+developer|sap\s+developer|servicenow\s+developer)",
         title_l,
     ):
         return "Software Engineering"
 
-    # Secondary gentle check on JD opening ONLY for generic titles like "College Intern"
-    jd_l = (jd_text or "")[:400].lower()
-    if any(k in jd_l for k in ("human resources", "recruitment", "operations", "customer support")):
-        return "HR & Operations"
-    if any(k in jd_l for k in ("sales pipeline", "cold calling", "outbound", "lead generation")):
-        return "Sales & Business"
-    if any(k in jd_l for k in ("marketing campaign", "social media", "seo", "content creation")):
-        return "Marketing & Growth"
-    if any(k in jd_l for k in ("accounting", "balance sheet", "taxation", "legal contract")):
-        return "Finance & Legal"
-    if any(k in jd_l for k in ("python", "java", "typescript", "javascript", "c++", "software development")):
+    # Generic intern / graduate / trainee fallback → check JD snippet first, else Core Engineering & Internships
+    jd_l = (jd_text or "")[:600].lower()
+    if any(k in jd_l for k in ("machine learning", "deep learning", "pytorch", "tensorflow", "llm", "nlp")):
+        return "AI & ML"
+    if any(k in jd_l for k in ("power bi", "tableau", "sql analyst", "business intelligence", "data analysis")):
+        return "Data & Analytics"
+    if any(k in jd_l for k in ("kubernetes", "terraform", "ci/cd", "devops", "playwright", "selenium")):
+        return "Cloud, DevOps & QA"
+    if any(k in jd_l for k in ("figma", "wireframe", "ui/ux", "user research", "product roadmap")):
+        return "Product & Design"
+    if any(k in jd_l for k in ("accounting", "balance sheet", "taxation", "audit", "legal contract", "compliance")):
+        return "Finance, Risk & Legal"
+    if any(k in jd_l for k in ("human resources", "recruitment", "sales pipeline", "marketing campaign", "customer support", "supply chain")):
+        return "Business, Ops & Marketing"
+    if any(k in jd_l for k in ("python", "java", "typescript", "javascript", "c++", "software development", "react", "node.js")):
         return "Software Engineering"
 
-    return "General Fresher"
+    return "Core Engineering & Internships"
 
 
 def extract_skills_deterministic(jd_text: str) -> list[str]:
@@ -418,7 +631,7 @@ def analyze_jd_with_gemini(title: str, jd_text: str) -> dict[str, Any]:
     """
     Call Gemini Flash ONLY for newly discovered jobs to:
     - extract top 5 skills (tech or domain-relevant)
-    - classify role_category across all 10 clean FresherATS categories
+    - classify role_category across the exact 8 FresherATS sectors
     - set is_true_fresher (false if 2+ yrs exp, pay-to-train, unpaid, bond, or consultancy scam)
     """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()

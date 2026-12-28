@@ -3,11 +3,11 @@
 Supports all 7 ATS platforms:
 greenhouse, lever, ashby, smartrecruiters, workable, recruitee, workday.
 
-- Allows all genuine direct-ATS fresher roles (Tech & Non-Tech) cleanly categorized
+- Allows all genuine direct-ATS fresher roles (0-1 yr / Intern / Graduate / Trainee)
+- Blocks all third-party aggregators & middlemen (kitjob.in, surelyremote.com, Naukri, Indeed, Internshala, LinkedIn, etc.)
+- Canonical URL deduplication + secondary (company, normalized title, location) signature deduplication
 - Strict anti-fake, anti-consultancy, 2+ yr trap, and unpaid/bond-scam filtering
-- Concurrent fetching with ThreadPoolExecutor(max_workers=8)
-- Health check skips 404/403/timeout slugs without crashing the run
-- Calls Gemini verification ONLY on NEW job URLs (reuses existing DB rows)
+- Classifies cleanly into the exact 8 FresherATS sectors
 - Reconciles missing jobs per healthy board immediately to is_active = false
 - Runs concurrent HTTP HEAD/GET liveness sweep to deactivate 404/410/closed URLs
 """
@@ -18,7 +18,7 @@ import argparse
 import json
 import os
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,9 +29,13 @@ from dotenv import load_dotenv
 from adapters import FETCHERS, build_http_session
 from fresher_filter import (
     CLOSED_JOB_MARKERS,
+    VALID_CATEGORIES,
     analyze_jd_with_gemini,
+    canonicalize_apply_url,
     classify_role_category,
+    dedupe_signature,
     detect_trap_deterministic,
+    is_direct_ats_url,
     is_entry_level_title,
     matches_india_or_remote,
 )
@@ -134,8 +138,8 @@ def _check_url_alive(row: dict[str, Any]) -> tuple[str, str, bool, str]:
     url = str(row.get("apply_url") or "").strip()
     job_id = str(row.get("id") or "")
     ats = str(row.get("ats_type") or "")
-    if not url or not url.startswith("http"):
-        return job_id, ats, True, "invalid_url"
+    if not is_direct_ats_url(url):
+        return job_id, ats, True, "blocked_or_invalid_url"
 
     session = build_http_session()
     try:
@@ -143,7 +147,6 @@ def _check_url_alive(row: dict[str, Any]) -> tuple[str, str, bool, str]:
         if resp.status_code in (404, 410):
             return job_id, ats, True, f"HEAD_{resp.status_code}"
         if resp.status_code in (403, 405) or resp.status_code >= 500:
-            # Retry once with lightweight GET (only reads up to 16 KB to detect closed markers)
             resp_g = session.get(url, allow_redirects=True, timeout=7, stream=True)
             try:
                 if resp_g.status_code in (404, 410):
@@ -167,19 +170,28 @@ def _check_url_alive(row: dict[str, Any]) -> tuple[str, str, bool, str]:
         session.close()
 
 
-def sweep_dead_links(supabase: Any, max_checks: int = 220) -> dict[str, int]:
+def sweep_dead_links(supabase: Any, max_checks: int = 1200) -> dict[str, int]:
     """Run concurrent HTTP HEAD/GET liveness check on active job URLs."""
-    resp = (
-        supabase.table("jobs")
-        .select("id, ats_type, apply_url")
-        .eq("is_active", True)
-        .limit(max_checks)
-        .execute()
-    )
-    rows = resp.data or []
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    while len(rows) < max_checks:
+        batch_len = min(1000, max_checks - len(rows))
+        resp = (
+            supabase.table("jobs")
+            .select("id, ats_type, apply_url")
+            .eq("is_active", True)
+            .range(offset, offset + batch_len - 1)
+            .execute()
+        )
+        batch = resp.data or []
+        rows.extend(batch)
+        if len(batch) < batch_len:
+            break
+        offset += batch_len
+
     dead_by_ats: dict[str, list[str]] = defaultdict(list)
 
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    with ThreadPoolExecutor(max_workers=14) as pool:
         futures = [pool.submit(_check_url_alive, row) for row in rows]
         for fut in as_completed(futures):
             job_id, ats, is_dead, reason = fut.result()
@@ -206,7 +218,7 @@ def fetch_existing_jobs_index(supabase: Any) -> dict[str, dict[str, Any]]:
         resp = (
             supabase.table("jobs")
             .select(
-                "id, apply_url, ats_type, company_name, role_category, extracted_skills, is_true_fresher, trap_reason, is_active"
+                "id, apply_url, ats_type, company_name, title, location, role_category, extracted_skills, is_true_fresher, trap_reason, is_active"
             )
             .range(offset, offset + page_size - 1)
             .execute()
@@ -250,8 +262,11 @@ def sync(
         ats: {
             "checked": 0,
             "healthy": 0,
+            "failed": 0,
             "raw_roles": 0,
             "eligible": 0,
+            "blocked_url": 0,
+            "deduped": 0,
             "new_gemini": 0,
             "traps": 0,
             "upserted": 0,
@@ -263,13 +278,16 @@ def sync(
 
     healthy_boards: set[tuple[str, str]] = set()
     seen_urls: set[str] = set()
+    seen_signatures: set[str] = set()
     candidates: list[dict[str, Any]] = []
+    sector_fresher: Counter[str] = Counter()
+    sector_active: Counter[str] = Counter()
     gemini_used = 0
     now_iso = _now_iso()
 
-    print(f"[FresherATS] Scanning {len(companies)} companies across 7 ATS platforms (8 workers)...")
+    print(f"[FresherATS] Scanning {len(companies)} companies across 7 ATS platforms (14 workers)...")
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=14) as pool:
         futures = [pool.submit(_fetch_one, src) for src in companies]
         for fut in as_completed(futures):
             res = fut.result()
@@ -278,6 +296,8 @@ def sync(
                 continue
             stats[ats]["checked"] += 1
             if not res["healthy"]:
+                stats[ats]["failed"] += 1
+                print(f"  [skip] {ats:<15} {res['company_name']}: {res['error']}")
                 continue
 
             stats[ats]["healthy"] += 1
@@ -291,21 +311,43 @@ def sync(
                     continue
                 if not is_entry_level_title(job["title"], job.get("jd_text") or ""):
                     continue
-                apply_url = job["apply_url"]
-                if not apply_url or apply_url in seen_urls:
+
+                raw_url = str(job.get("apply_url") or "").strip()
+                if not is_direct_ats_url(raw_url):
+                    stats[ats]["blocked_url"] += 1
                     continue
+
+                apply_url = canonicalize_apply_url(raw_url)
+                if not apply_url or apply_url in seen_urls:
+                    stats[ats]["deduped"] += 1
+                    continue
+
+                sig = dedupe_signature(job["company_name"], job["title"], job["location"])
+                if sig in seen_signatures:
+                    stats[ats]["deduped"] += 1
+                    continue
+
                 seen_urls.add(apply_url)
+                seen_signatures.add(sig)
                 stats[ats]["eligible"] += 1
 
-                # Always run clean deterministic recategorization so non-tech never stays "Software Engineering"
+                # Deterministic recategorization into the exact 8 FresherATS sectors
                 clean_category = classify_role_category(job["title"], job.get("jd_text") or "")
 
-                prior = existing_by_url.get(apply_url)
+                # Preserve raw URL lookup fallback for previously-stored non-canonical URLs
+                prior = existing_by_url.get(apply_url) or existing_by_url.get(raw_url)
                 if prior:
                     skills = prior.get("extracted_skills") or []
                     category = clean_category
                     is_true_fresher = bool(prior.get("is_true_fresher", True))
                     trap_reason = prior.get("trap_reason")
+                    # Re-verify deterministic traps strictly even on existing rows
+                    det = detect_trap_deterministic(job["title"], job.get("jd_text") or "")
+                    if not det["is_true_fresher"]:
+                        is_true_fresher = False
+                        trap_reason = trap_reason or det["trap_reason"]
+                    if not skills:
+                        skills = det["extracted_skills"][:5]
                 else:
                     if gemini_used < max_gemini_calls:
                         analysis = analyze_jd_with_gemini(job["title"], job["jd_text"])
@@ -316,12 +358,16 @@ def sync(
                         analysis = detect_trap_deterministic(job["title"], job["jd_text"])
 
                     skills = analysis["extracted_skills"][:5]
-                    category = analysis["role_category"] or clean_category
+                    raw_cat = analysis["role_category"]
+                    category = raw_cat if raw_cat in VALID_CATEGORIES else clean_category
                     is_true_fresher = bool(analysis["is_true_fresher"])
                     trap_reason = analysis["trap_reason"]
 
                 if not is_true_fresher:
                     stats[ats]["traps"] += 1
+                else:
+                    sector_fresher[category] += 1
+                sector_active[category] += 1
 
                 candidates.append(
                     {
@@ -373,14 +419,28 @@ def sync(
             except Exception as exc:
                 print(f"[error] jobs batch upsert failed ({idx}): {exc}")
 
-        # Reconcile healthy boards: immediately deactivate jobs no longer in live ATS feed
+        # Reconcile healthy boards AND deactivate any blocked aggregator or duplicate non-canonical rows
         stale_by_ats: dict[str, list[str]] = defaultdict(list)
+        recategorize_updates: dict[str, list[str]] = defaultdict(list)
         for url, row in existing_by_url.items():
             if not row.get("is_active"):
                 continue
+            canon = canonicalize_apply_url(url)
             board_key = (row.get("company_name"), row.get("ats_type"))
-            if board_key in healthy_boards and url not in seen_urls:
+            if not is_direct_ats_url(url):
                 stale_by_ats[row["ats_type"]].append(row["id"])
+                continue
+            if board_key in healthy_boards and canon not in seen_urls:
+                stale_by_ats[row["ats_type"]].append(row["id"])
+                continue
+            # Also deactivate old non-canonical row if its canonical version was just upserted
+            if canon != url and canon in seen_urls:
+                stale_by_ats[row["ats_type"]].append(row["id"])
+                continue
+            # Recategorize surviving rows from boards that failed temporarily into exact 8 sectors
+            if row.get("role_category") not in VALID_CATEGORIES:
+                new_cat = classify_role_category(str(row.get("title") or ""), "")
+                recategorize_updates[new_cat].append(row["id"])
 
         for ats, ids in stale_by_ats.items():
             for idx in range(0, len(ids), 100):
@@ -388,18 +448,22 @@ def sync(
                 supabase.table("jobs").update({"is_active": False}).in_("id", batch_ids).execute()
                 stats[ats]["deactivated"] += len(batch_ids)
 
+        for cat, ids in recategorize_updates.items():
+            for idx in range(0, len(ids), 100):
+                supabase.table("jobs").update({"role_category": cat}).in_("id", ids[idx : idx + 100]).execute()
+
         # Automated Dead-Link & Closed-Job HTTP Sweeper
         if not skip_sweep:
             print("[FresherATS] Running HTTP HEAD/GET dead-link sweeper on active apply_urls...")
-            swept = sweep_dead_links(supabase)
+            swept = sweep_dead_links(supabase, max_checks=1200)
             for ats, cnt in swept.items():
                 if ats in stats:
                     stats[ats]["dead_swept"] += cnt
 
     print("\n=== FRESHERATS MULTI-ATS SYNC SUMMARY ===")
     header = (
-        f"{'ATS':<16} {'Checked':>7} {'Healthy':>7} {'Raw':>7} {'Eligible':>8} "
-        f"{'Gemini':>6} {'Traps':>5} {'Upserted':>8} {'Closed':>6} {'Swept':>5}"
+        f"{'ATS':<16} {'Chk':>4} {'OK':>4} {'Fail':>4} {'Raw':>6} {'Elig':>5} "
+        f"{'Blk':>4} {'Dup':>4} {'AI':>4} {'Trap':>4} {'Up':>5} {'Off':>4} {'Swp':>4}"
     )
     print(header)
     print("-" * len(header))
@@ -409,16 +473,20 @@ def sync(
         for k in totals:
             totals[k] += s[k]
         print(
-            f"{ats:<16} {s['checked']:>7} {s['healthy']:>7} {s['raw_roles']:>7} "
-            f"{s['eligible']:>8} {s['new_gemini']:>6} {s['traps']:>5} "
-            f"{s['upserted']:>8} {s['deactivated']:>6} {s['dead_swept']:>5}"
+            f"{ats:<16} {s['checked']:>4} {s['healthy']:>4} {s['failed']:>4} {s['raw_roles']:>6} "
+            f"{s['eligible']:>5} {s['blocked_url']:>4} {s['deduped']:>4} {s['new_gemini']:>4} "
+            f"{s['traps']:>4} {s['upserted']:>5} {s['deactivated']:>4} {s['dead_swept']:>4}"
         )
     print("-" * len(header))
     print(
-        f"{'TOTAL':<16} {totals['checked']:>7} {totals['healthy']:>7} {totals['raw_roles']:>7} "
-        f"{totals['eligible']:>8} {totals['new_gemini']:>6} {totals['traps']:>5} "
-        f"{totals['upserted']:>8} {totals['deactivated']:>6} {totals['dead_swept']:>5}"
+        f"{'TOTAL':<16} {totals['checked']:>4} {totals['healthy']:>4} {totals['failed']:>4} {totals['raw_roles']:>6} "
+        f"{totals['eligible']:>5} {totals['blocked_url']:>4} {totals['deduped']:>4} {totals['new_gemini']:>4} "
+        f"{totals['traps']:>4} {totals['upserted']:>5} {totals['deactivated']:>4} {totals['dead_swept']:>4}"
     )
+
+    print("\n=== THIS RUN: SECTOR BREAKDOWN (8 SECTORS) ===")
+    for cat in sorted(VALID_CATEGORIES):
+        print(f"  {cat:<32} fresher={sector_fresher[cat]:>4}  total_active={sector_active[cat]:>4}")
     print(f"Dry run: {dry_run} | Gemini calls used: {gemini_used}/{max_gemini_calls}")
     return 0
 

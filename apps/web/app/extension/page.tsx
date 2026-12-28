@@ -39,7 +39,7 @@ interface ChromeRuntimeLike {
   };
 }
 
-const PROD_API_BASE = 'https://fresherats-f3ee.vercel.app';
+const PROD_API_BASE = 'https://fresherats.in';
 
 function normalizeApiBaseUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl ?? '').trim();
