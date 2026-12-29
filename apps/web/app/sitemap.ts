@@ -1,43 +1,49 @@
 import type { MetadataRoute } from 'next';
-import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
+import { fetchAllSeoCategoryCounts } from '@/lib/jobs-seo';
+import { JOB_CATEGORY_PAGES, SITE_URL } from '@/lib/seo';
+import { createSupabasePublicClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
 
-export const dynamic = 'force-dynamic';
-
-// Canonical live host that serves HTTP 200 directly (apex 308-redirects here)
-const SITE_URL = 'https://www.fresherats.in';
+// Cached ISR sitemap (30 min) so Googlebot receives fast, stable XML without per-hit DB timeouts
+export const revalidate = 1800;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
 
-  // Only real, public HTTP-200 App Router pages (no /admin, /auth, /api, or unbuilt routes)
   const staticEntries: MetadataRoute.Sitemap = [
     { url: `${SITE_URL}/`, lastModified: now, changeFrequency: 'hourly', priority: 1.0 },
-    { url: `${SITE_URL}/pricing`, lastModified: now, changeFrequency: 'weekly', priority: 0.9 },
-    { url: `${SITE_URL}/extension`, lastModified: now, changeFrequency: 'weekly', priority: 0.85 },
-    { url: `${SITE_URL}/tailor/custom`, lastModified: now, changeFrequency: 'weekly', priority: 0.85 },
-    { url: `${SITE_URL}/prep`, lastModified: now, changeFrequency: 'weekly', priority: 0.75 },
-    { url: `${SITE_URL}/profile`, lastModified: now, changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${SITE_URL}/applications`, lastModified: now, changeFrequency: 'weekly', priority: 0.6 },
+    { url: `${SITE_URL}/jobs`, lastModified: now, changeFrequency: 'hourly', priority: 0.95 },
+    { url: `${SITE_URL}/pricing`, lastModified: now, changeFrequency: 'weekly', priority: 0.8 },
+    { url: `${SITE_URL}/extension`, lastModified: now, changeFrequency: 'weekly', priority: 0.8 },
+    { url: `${SITE_URL}/prep`, lastModified: now, changeFrequency: 'weekly', priority: 0.7 },
+    { url: `${SITE_URL}/tailor/custom`, lastModified: now, changeFrequency: 'weekly', priority: 0.7 },
     { url: `${SITE_URL}/status`, lastModified: now, changeFrequency: 'daily', priority: 0.5 },
   ];
 
+  // Include only category pages with live active roles (no thin/empty URLs in sitemap)
+  const categoryCounts = await fetchAllSeoCategoryCounts();
+  const categoryEntries: MetadataRoute.Sitemap = JOB_CATEGORY_PAGES.filter(
+    (cat) => (categoryCounts[cat.slug] ?? 0) > 0
+  ).map((cat) => ({
+    url: `${SITE_URL}/jobs/${cat.slug}`,
+    lastModified: now,
+    changeFrequency: 'daily',
+    priority: 0.9,
+  }));
+
+  // Include strictly active, verified fresher individual job detail pages
   const jobEntries: MetadataRoute.Sitemap = [];
   if (isSupabaseServerConfigured()) {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (supabase) {
-      const pageSize = 1000;
-      for (let page = 0; page < 5; page += 1) {
-        const from = page * pageSize;
-        const { data, error } = await supabase
-          .from('jobs')
-          .select('id, posted_at, last_seen_at')
-          .eq('is_active', true)
-          .eq('is_true_fresher', true)
-          .order('posted_at', { ascending: false, nullsFirst: false })
-          .range(from, from + pageSize - 1);
+      const { data, error } = await supabase
+        .from('jobs')
+        .select('id, posted_at, last_seen_at')
+        .eq('is_active', true)
+        .eq('is_true_fresher', true)
+        .order('posted_at', { ascending: false, nullsFirst: false })
+        .range(0, 999);
 
-        if (error || !data || data.length === 0) break;
-
+      if (!error && data && data.length > 0) {
         for (const row of data as Array<{
           id: string;
           posted_at: string | null;
@@ -46,17 +52,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           const ref = row.last_seen_at || row.posted_at;
           const lastMod = ref ? new Date(ref) : now;
           jobEntries.push({
-            url: `${SITE_URL}/tailor/${encodeURIComponent(row.id)}`,
+            url: `${SITE_URL}/jobs/role/${encodeURIComponent(row.id)}`,
             lastModified: Number.isFinite(lastMod.getTime()) ? lastMod : now,
             changeFrequency: 'daily',
             priority: 0.7,
           });
         }
-
-        if (data.length < pageSize) break;
       }
     }
   }
 
-  return [...staticEntries, ...jobEntries];
+  return [...staticEntries, ...categoryEntries, ...jobEntries];
 }

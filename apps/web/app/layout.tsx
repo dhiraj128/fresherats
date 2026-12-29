@@ -2,10 +2,15 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { AuthProvider } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
+import { SiteFooter } from '@/components/SiteFooter';
 import { TrialStatusStrip } from '@/components/TrialStatusStrip';
 import { SupportWidget } from '@/components/SupportWidget';
-
-const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+import {
+  DEFAULT_DESCRIPTION,
+  DEFAULT_TITLE,
+  SITE_NAME,
+  SITE_URL,
+} from '@/lib/seo';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -14,36 +19,56 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL(appUrl),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: 'FresherATS — Direct-ATS Fresher Jobs & 1-Click Vector Resume Tailor',
+    default: DEFAULT_TITLE,
     template: '%s | FresherATS',
   },
-  description:
-    'India-first direct-company fresher job board covering Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, and Workday — with 2+ yr trap filtering and zero-hallucination 1-page ATS PDF tailoring.',
+  description: DEFAULT_DESCRIPTION,
   keywords: [
     'fresher jobs India',
+    'verified fresher jobs',
+    'direct company career pages',
+    'internships India 2026',
+    'remote fresher jobs India',
+    'off campus placement',
+    '0 to 1 year jobs India',
     'direct ATS jobs',
-    'off campus placement 2026',
-    'AI resume tailor',
-    'ATS friendly resume PDF',
-    'software engineer intern Bengaluru',
-    'SDE 1 fresher openings',
+    'software engineer fresher jobs',
+    'data analyst fresher jobs',
+    'AI ML fresher jobs',
   ],
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icon-96.png', sizes: '96x96', type: 'image/png' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    shortcut: '/favicon.ico',
+    apple: [{ url: '/apple-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    url: appUrl,
-    siteName: 'FresherATS',
-    title: 'FresherATS — Skip Aggregators. Apply Direct with a 1-Click ATS Resume',
-    description:
-      'Verified 0-Yr Friendly jobs directly from Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee & Workday. Zero fake skills, 100% vector ATS PDFs.',
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: [
+      {
+        url: '/opengraph-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'FresherATS — Verified Fresher Jobs & Internships Directly From Company Career Pages (India & Remote)',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'FresherATS — Direct-ATS Fresher Jobs & AI Resume Co-Pilot',
-    description:
-      'Verified India & Remote fresher jobs + automatic 2+ yr trap filter + zero-hallucination 1-page vector ATS resumes.',
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: ['/twitter-image.png'],
   },
   robots: {
     index: true,
@@ -75,6 +100,7 @@ export default function RootLayout({
           <Navbar />
           <TrialStatusStrip />
           {children}
+          <SiteFooter />
           <SupportWidget />
         </AuthProvider>
       </body>

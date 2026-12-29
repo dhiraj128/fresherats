@@ -1,12 +1,24 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import { ROLE_CATEGORIES, type JobListItem } from '@fresher-ats/shared';
 import { JobBoardClient } from '@/components/JobBoardClient';
 import { emptySectorCounts, fetchSectorCounts } from '@/lib/job-counts';
 import { loadApprovedStudentReviews } from '@/lib/reviews';
 import { SAMPLE_JOBS } from '@/lib/sample-data';
+import {
+  buildOrganizationJsonLd,
+  buildWebSiteJsonLd,
+  SITE_URL,
+} from '@/lib/seo';
 import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
 
 export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: SITE_URL,
+  },
+};
 
 // Egress-safe projection: never select jd_text in the initial page payload
 const LIST_COLUMNS =
@@ -58,18 +70,30 @@ export default async function JobsPage() {
   }
 
   const reviewData = await loadApprovedStudentReviews();
+  const orgJsonLd = JSON.stringify(buildOrganizationJsonLd()).replace(/</g, '\\u003c');
+  const websiteJsonLd = JSON.stringify(buildWebSiteJsonLd()).replace(/</g, '\\u003c');
 
   return (
-    <JobBoardClient
-      initialJobs={initialJobs}
-      initialTotalActive={totalMatching}
-      initialTrapCount={trapCount}
-      initialCategoryCounts={categoryCounts}
-      initialHasMore={initialJobs.length < totalMatching}
-      dataSource={dataSource}
-      initialReviews={reviewData.reviews}
-      initialReviewCount={reviewData.count}
-      initialAvgRating={reviewData.averageRating}
-    />
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: orgJsonLd }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: websiteJsonLd }}
+      />
+      <JobBoardClient
+        initialJobs={initialJobs}
+        initialTotalActive={totalMatching}
+        initialTrapCount={trapCount}
+        initialCategoryCounts={categoryCounts}
+        initialHasMore={initialJobs.length < totalMatching}
+        dataSource={dataSource}
+        initialReviews={reviewData.reviews}
+        initialReviewCount={reviewData.count}
+        initialAvgRating={reviewData.averageRating}
+      />
+    </>
   );
 }

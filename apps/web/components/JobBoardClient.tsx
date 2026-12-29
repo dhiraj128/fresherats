@@ -311,13 +311,14 @@ export function JobBoardClient({
         </div>
 
         <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#F8FAFC] sm:text-5xl sm:leading-[1.12]">
-          Skip Aggregators. Apply Direct with a{' '}
-          <span className="brand-gradient-text">1-Click ATS Resume</span>
+          Verified Fresher Jobs &amp; Internships{' '}
+          <span className="brand-gradient-text">Directly From Company Career Pages</span>
         </h1>
 
         <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[#94A3B8] sm:text-base">
-          Verified India &amp; Remote fresher roles across Greenhouse, Lever, Ashby,
-          SmartRecruiters, Workable, Recruitee &amp; Workday — with 2+ yr trap detection.
+          Browse 0–1 year, graduate &amp; internship openings across India &amp; Remote directly
+          from Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee &amp; Workday —
+          zero aggregators, no middlemen.
         </p>
 
         {/* Inline Search Bar */}
@@ -365,16 +366,17 @@ export function JobBoardClient({
         </form>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-[#64748B]">
+          <span>Optional tools:</span>
           <Link
             href="/profile"
             className="inline-flex items-center gap-1.5 text-[#94A3B8] hover:text-[#F8FAFC]"
           >
             <FileText className="h-3.5 w-3.5 text-[#A78BFA]" />
-            Import Master PDF Resume
+            Master Resume
           </Link>
           <span>•</span>
           <Link href="/tailor/custom" className="text-[#94A3B8] hover:text-[#F8FAFC]">
-            Paste Custom JD →
+            Resume Studio →
           </Link>
           <span className="hidden lg:inline">•</span>
           <Link
@@ -382,7 +384,7 @@ export function JobBoardClient({
             className="hidden items-center gap-1.5 text-[#22D3EE] hover:brightness-110 lg:inline-flex"
           >
             <Puzzle className="h-3.5 w-3.5" />
-            Chrome Extension Autofill
+            Chrome Extension
           </Link>
         </div>
       </section>

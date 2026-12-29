@@ -77,11 +77,15 @@ export function Navbar() {
   return (
     <header className="glass-surface sticky top-0 z-50 h-16 border-x-0 border-t-0">
       <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Left: Logo + FresherATS */}
+        {/* Left: Brand Icon + FresherATS */}
         <Link href="/" className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
-          <span className="brand-gradient-bg flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-[#F8FAFC] shadow-aurora-glow">
-            FA
-          </span>
+          <img
+            src="/icon-96.png"
+            alt="FresherATS"
+            width={32}
+            height={32}
+            className="h-8 w-8 shrink-0 rounded-lg shadow-sm"
+          />
           <span className="whitespace-nowrap font-heading text-lg font-bold tracking-tight text-[#F8FAFC]">
             FresherATS
           </span>

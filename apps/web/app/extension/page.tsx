@@ -39,7 +39,7 @@ interface ChromeRuntimeLike {
   };
 }
 
-const PROD_API_BASE = 'https://fresherats.in';
+const PROD_API_BASE = 'https://www.fresherats.in';
 
 function normalizeApiBaseUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl ?? '').trim();

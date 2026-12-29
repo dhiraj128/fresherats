@@ -70,6 +70,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|downloads/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|zip)$).*)',
+    '/((?!_next/static|_next/image|sitemap\\.xml|robots\\.txt|favicon\\.ico|icon(?:\\.png|\\.svg|-96\\.png|-192\\.png)|apple-icon\\.png|logo-512\\.png|opengraph-image\\.png|twitter-image\\.png|brand-mark\\.svg|downloads/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|xml|txt|zip)$).*)',
   ],
 };

@@ -68,6 +68,21 @@ export function createSupabaseAdminClient(): SupabaseClient | null {
   );
 }
 
+/**
+ * Cookie-free public anon client strictly for cacheable ISR SEO routes (sitemap, public job pages).
+ * Avoids calling `cookies()`, so Next.js can serve true Edge-cached ISR responses.
+ */
+export function createSupabasePublicClient(): SupabaseClient | null {
+  if (!isSupabaseServerConfigured()) {
+    return null;
+  }
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+}
+
 export interface AuthContext {
   mode: 'supabase' | 'local';
   userId: string;
