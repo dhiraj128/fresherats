@@ -104,9 +104,43 @@ export function SiteFooter() {
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-[rgba(255,255,255,0.06)] pt-6 text-[11px] text-[#64748B] sm:flex-row sm:items-center">
-          <p>© {new Date().getFullYear()} FresherATS. Direct company ATS listings only.</p>
-          <p>Greenhouse • Lever • Ashby • SmartRecruiters • Workable • Recruitee • Workday</p>
+        <div className="mt-10 flex flex-col gap-4 border-t border-[rgba(255,255,255,0.06)] pt-6 text-xs text-[#94A3B8]">
+          <div className="flex flex-col items-start justify-between gap-3 md:flex-row md:items-center">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-heading font-semibold text-[#F8FAFC]">FresherATS</span>
+              <span className="text-[#475569]">•</span>
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="text-[#67E8F9] transition-colors hover:underline"
+              >
+                {SUPPORT_EMAIL}
+              </a>
+            </div>
+            <nav
+              aria-label="Legal and support"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] sm:text-xs"
+            >
+              <Link href="/terms" className="whitespace-nowrap transition-colors hover:text-[#22D3EE]">
+                Terms &amp; Conditions
+              </Link>
+              <span className="text-[#475569]" aria-hidden="true">·</span>
+              <Link href="/privacy" className="whitespace-nowrap transition-colors hover:text-[#22D3EE]">
+                Privacy Policy
+              </Link>
+              <span className="text-[#475569]" aria-hidden="true">·</span>
+              <Link href="/refund-policy" className="whitespace-nowrap transition-colors hover:text-[#22D3EE]">
+                Cancellation &amp; Refund Policy
+              </Link>
+              <span className="text-[#475569]" aria-hidden="true">·</span>
+              <Link href="/contact" className="whitespace-nowrap transition-colors hover:text-[#22D3EE]">
+                Contact Us
+              </Link>
+            </nav>
+          </div>
+          <div className="flex flex-col items-start justify-between gap-1 text-[11px] text-[#64748B] sm:flex-row sm:items-center">
+            <p>© {new Date().getFullYear()} FresherATS. Direct company ATS listings only.</p>
+            <p>Greenhouse • Lever • Ashby • SmartRecruiters • Workable • Recruitee • Workday</p>
+          </div>
         </div>
       </div>
     </footer>

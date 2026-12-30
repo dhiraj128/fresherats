@@ -150,7 +150,21 @@ export function UpgradeModal({ open, reason, message, onClose }: UpgradeModalPro
           </div>
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(255,255,255,0.08)] pt-4 text-[11px] text-[#94A3B8]">
-            <span>One-time payment via Razorpay (UPI / Card / NetBanking) • Zero auto-debit</span>
+            <span>
+              By continuing, you agree to our{' '}
+              <Link href="/terms" onClick={onClose} className="underline underline-offset-2 hover:text-[#F8FAFC]">
+                Terms
+              </Link>
+              ,{' '}
+              <Link href="/privacy" onClick={onClose} className="underline underline-offset-2 hover:text-[#F8FAFC]">
+                Privacy Policy
+              </Link>
+              , and{' '}
+              <Link href="/refund-policy" onClick={onClose} className="underline underline-offset-2 hover:text-[#F8FAFC]">
+                Refund Policy
+              </Link>
+              .
+            </span>
             <Link
               href="/pricing"
               onClick={onClose}

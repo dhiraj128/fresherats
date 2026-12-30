@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import Script from 'next/script';
 import {
   CheckCircle2,
@@ -307,8 +308,20 @@ export function PricingClient({
                     ? 'Active Plan'
                     : `Get ${plan.name} — ₹${plan.priceInr.toLocaleString('en-IN')}`}
                 </Button>
-                <p className="mt-2 text-center font-mono text-[10px] text-[#64748B]">
-                  One-time UPI / Card / NetBanking • Razorpay Secured
+                <p className="mt-2.5 text-center text-[11px] leading-relaxed text-[#64748B]">
+                  By continuing, you agree to our{' '}
+                  <Link href="/terms" className="underline decoration-[#64748B]/60 underline-offset-2 hover:text-[#CBD5E1]">
+                    Terms
+                  </Link>
+                  ,{' '}
+                  <Link href="/privacy" className="underline decoration-[#64748B]/60 underline-offset-2 hover:text-[#CBD5E1]">
+                    Privacy Policy
+                  </Link>
+                  , and{' '}
+                  <Link href="/refund-policy" className="underline decoration-[#64748B]/60 underline-offset-2 hover:text-[#CBD5E1]">
+                    Refund Policy
+                  </Link>
+                  .
                 </p>
               </div>
             </div>
