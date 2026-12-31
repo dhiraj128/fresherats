@@ -21,6 +21,7 @@ import type { MasterProfile } from '@fresher-ats/shared';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/components/AuthProvider';
+import { UnifiedProfileEditor } from '@/components/UnifiedProfileEditor';
 
 type HandshakeState =
   | 'checking'
@@ -445,6 +446,17 @@ export default function ExtensionConnectPage() {
             <Link href="/pricing">View All Plans →</Link>
           </Button>
         </div>
+      </div>
+
+      {/* Unified Saved Autofill & Career Profile Editor */}
+      <div className="mt-10" id="autofill-profile">
+        <UnifiedProfileEditor
+          onSaved={() => {
+            if (handshake === 'connected_synced') {
+              void performSync();
+            }
+          }}
+        />
       </div>
     </div>
   );

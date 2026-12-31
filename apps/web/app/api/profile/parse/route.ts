@@ -63,6 +63,7 @@ export async function POST(request: Request) {
       profile,
       totalPages,
       extractedChars: text.length,
+      extractedText: text.slice(0, 12000),
       usedFallback,
     });
   } catch (err) {

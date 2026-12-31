@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Clock,
   Share2,
+  Send,
 } from 'lucide-react';
 import { ATS_DISPLAY_META, type JobListItem } from '@fresher-ats/shared';
 import { Badge } from '@/components/ui/badge';
@@ -25,9 +26,11 @@ function isNewJob(postedAt: string | null, lastSeenAt: string): boolean {
 interface JobCardProps {
   job: JobListItem;
   onPreview: (job: JobListItem) => void;
+  onOutreach?: (job: JobListItem) => void;
+  onApplyDirect?: (job: JobListItem) => void;
 }
 
-export function JobCard({ job, onPreview }: JobCardProps) {
+export function JobCard({ job, onPreview, onOutreach, onApplyDirect }: JobCardProps) {
   const atsMeta = ATS_DISPLAY_META[job.ats_type] ?? ATS_DISPLAY_META.greenhouse;
   const topSkills = (job.extracted_skills || []).slice(0, 4);
   const fresh = isNewJob(job.posted_at, job.last_seen_at);
@@ -117,20 +120,39 @@ export function JobCard({ job, onPreview }: JobCardProps) {
         </p>
       ) : null}
 
-      {/* Row 4: Tailor Resume + Apply Direct + 1-click Share on WhatsApp */}
-      <div className="flex items-center gap-2 pt-1">
-        <Button asChild variant="gradient" size="sm" className="h-9 flex-1">
+      {/* Row 4: Tailor Resume + Apply Direct + Outreach + Share on WhatsApp */}
+      <div className="flex flex-wrap items-center gap-2 pt-1 sm:flex-nowrap">
+        <Button asChild variant="gradient" size="sm" className="h-9 flex-1 whitespace-nowrap">
           <Link href={`/tailor/${job.id}`}>
             <Sparkles className="h-3.5 w-3.5" />
             Tailor Resume
           </Link>
         </Button>
-        <Button asChild variant="outline" size="sm" className="h-9 flex-1">
-          <a href={job.apply_url} target="_blank" rel="noopener noreferrer">
+        <Button asChild variant="outline" size="sm" className="h-9 flex-1 whitespace-nowrap">
+          <a
+            href={job.apply_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => onApplyDirect?.(job)}
+          >
             Apply Direct
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </Button>
+        {onOutreach ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid={`job-outreach-btn-${job.id}`}
+            onClick={() => onOutreach(job)}
+            className="h-9 shrink-0 whitespace-nowrap border-[rgba(34,211,238,0.35)] px-2.5 text-[#67E8F9] hover:border-[#22D3EE]/70 hover:bg-[#06B6D4]/15"
+            title="Generate LinkedIn Referral DM & Cold Recruiter Email"
+          >
+            <Send className="h-3.5 w-3.5" />
+            Outreach
+          </Button>
+        ) : null}
         <Button
           asChild
           variant="outline"

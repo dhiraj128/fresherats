@@ -5,6 +5,7 @@ import type { PlanType, TrialStatus } from '@fresher-ats/shared';
 import { createSupabaseBrowserClient, isSupabaseConfigured } from '@/lib/supabase-browser';
 import { UpgradeModal } from '@/components/UpgradeModal';
 import { AuthModal } from '@/components/AuthModal';
+import { UnifiedProfileProvider } from '@/components/UnifiedProfileProvider';
 
 export interface AuthUser {
   id: string;
@@ -276,7 +277,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         closeAuthModal,
       }}
     >
-      {children}
+      <UnifiedProfileProvider>
+        {children}
+      </UnifiedProfileProvider>
       <UpgradeModal
         open={upgradeModal.open}
         reason={upgradeModal.reason}

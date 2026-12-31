@@ -82,6 +82,11 @@ export async function POST(request: Request) {
     applyUrl?: string;
     status?: ApplicationStatus;
     tailoredResume?: TailoredResume;
+    applied_date?: string | null;
+    follow_up_date?: string | null;
+    notes?: string | null;
+    company_domain?: string | null;
+    dedupe?: boolean;
   };
   try {
     body = await request.json();
@@ -191,6 +196,27 @@ export async function POST(request: Request) {
     );
   }
 
+  if (auth.mode === 'supabase' && auth.supabase && body.dedupe && status === 'saved') {
+    let dupQuery = auth.supabase
+      .from('applications')
+      .select('*')
+      .eq('user_id', auth.userId);
+    if (jobId) {
+      dupQuery = dupQuery.eq('job_id', jobId);
+    } else {
+      dupQuery = dupQuery.eq('apply_url', applyUrl);
+    }
+    const { data: existingDup } = await dupQuery.limit(1).maybeSingle();
+    if (existingDup) {
+      return corsJson(
+        request,
+        { application: existingDup, deduplicated: true, trial: currentTrial, mode: 'supabase' },
+        { status: 200 }
+      );
+    }
+  }
+
+  const todayIsoDate = new Date().toISOString().slice(0, 10);
   const { data, error } = await auth.supabase
     .from('applications')
     .insert({
@@ -204,6 +230,15 @@ export async function POST(request: Request) {
       ats_score_after: fallbackTailored.atsScoreAfter,
       status,
       cold_email_draft: fallbackTailored.coldEmailDraft || null,
+      applied_date:
+        body.applied_date !== undefined
+          ? body.applied_date || null
+          : status === 'applied'
+            ? todayIsoDate
+            : null,
+      follow_up_date: body.follow_up_date || null,
+      notes: body.notes?.trim() || null,
+      company_domain: body.company_domain?.trim() || null,
     })
     .select('*')
     .single();
@@ -232,17 +267,34 @@ export async function PATCH(request: Request) {
     return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
   }
 
-  let body: { id?: string; status?: ApplicationStatus };
+  let body: {
+    id?: string;
+    status?: ApplicationStatus;
+    applied_date?: string | null;
+    follow_up_date?: string | null;
+    notes?: string | null;
+    company_domain?: string | null;
+    apply_url?: string;
+    job_title?: string;
+    company_name?: string;
+  };
   try {
     body = await request.json();
   } catch {
     return corsJson(request, { error: 'Invalid JSON body' }, { status: 400 });
   }
 
-  if (!body.id || !body.status || !VALID_STATUSES.has(body.status)) {
+  if (!body.id) {
     return corsJson(
       request,
-      { error: 'Valid application id and status are required.' },
+      { error: 'Valid application id is required.' },
+      { status: 400 }
+    );
+  }
+  if (body.status && !VALID_STATUSES.has(body.status)) {
+    return corsJson(
+      request,
+      { error: 'Invalid application status value.' },
       { status: 400 }
     );
   }
@@ -282,7 +334,7 @@ export async function PATCH(request: Request) {
       });
     }
 
-    const updated = updateLocalApplicationStatus(body.id, body.status);
+    const updated = body.status ? updateLocalApplicationStatus(body.id, body.status) : existing;
     if (!updated) {
       return corsJson(request, { error: 'Application not found' }, { status: 404 });
     }
@@ -291,7 +343,7 @@ export async function PATCH(request: Request) {
 
   const { data: existing, error: fetchErr } = await auth.supabase
     .from('applications')
-    .select('id, status, job_id')
+    .select('id, status, job_id, applied_date')
     .eq('id', body.id)
     .eq('user_id', auth.userId)
     .maybeSingle();
@@ -341,12 +393,25 @@ export async function PATCH(request: Request) {
     }
   }
 
+  const patchPayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (body.status) patchPayload.status = body.status;
+  if (body.applied_date !== undefined) {
+    patchPayload.applied_date = body.applied_date || null;
+  } else if (body.status === 'applied' && !existing.applied_date) {
+    patchPayload.applied_date = new Date().toISOString().slice(0, 10);
+  }
+  if (body.follow_up_date !== undefined) patchPayload.follow_up_date = body.follow_up_date || null;
+  if (body.notes !== undefined) patchPayload.notes = body.notes ? body.notes.slice(0, 4000) : null;
+  if (body.company_domain !== undefined) patchPayload.company_domain = body.company_domain || null;
+  if (body.apply_url?.trim()) patchPayload.apply_url = body.apply_url.trim();
+  if (body.job_title?.trim()) patchPayload.job_title = body.job_title.trim();
+  if (body.company_name?.trim()) patchPayload.company_name = body.company_name.trim();
+
   const { data, error } = await auth.supabase
     .from('applications')
-    .update({
-      status: body.status,
-      updated_at: new Date().toISOString(),
-    })
+    .update(patchPayload)
     .eq('id', body.id)
     .eq('user_id', auth.userId)
     .select('*')
@@ -358,4 +423,41 @@ export async function PATCH(request: Request) {
   }
 
   return corsJson(request, { application: data, trial: currentTrial, mode: 'supabase' });
+}
+
+export async function DELETE(request: Request) {
+  const auth = await resolveAuthContext(request);
+  if (!auth) {
+    return corsJson(request, { error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const { searchParams } = new URL(request.url);
+  let id = (searchParams.get('id') ?? '').trim();
+  if (!id) {
+    try {
+      const body = (await request.json()) as { id?: string };
+      id = (body?.id ?? '').trim();
+    } catch {
+      // Ignore empty body
+    }
+  }
+  if (!id) {
+    return corsJson(request, { error: 'Application id is required.' }, { status: 400 });
+  }
+
+  if (auth.mode === 'local' || !auth.supabase) {
+    return corsJson(request, { ok: true, id, mode: 'local' });
+  }
+
+  const { error } = await auth.supabase
+    .from('applications')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', auth.userId);
+
+  if (error) {
+    return corsJson(request, { error: error.message }, { status: 500 });
+  }
+
+  return corsJson(request, { ok: true, id, mode: 'supabase' });
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   Search,
@@ -18,7 +19,9 @@ import { Button } from '@/components/ui/button';
 import { FilterSidebar, type JobFilters } from '@/components/FilterSidebar';
 import { JobCard, JobCardSkeleton } from '@/components/JobCard';
 import { JobPreviewModal } from '@/components/JobPreviewModal';
+import { OutreachDrawer } from '@/components/OutreachDrawer';
 import { StudentReviewsSection } from '@/components/StudentReviewsSection';
+import { useAuth } from '@/components/AuthProvider';
 
 interface JobBoardClientProps {
   initialJobs: JobListItem[];
@@ -88,7 +91,15 @@ export function JobBoardClient({
   );
   const [loading, setLoading] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const { user, setTrial, openUpgradeModal } = useAuth();
   const [previewJob, setPreviewJob] = useState<JobListItem | null>(null);
+  const [outreachJob, setOutreachJob] = useState<JobListItem | null>(null);
+  const [applyToast, setApplyToast] = useState<{
+    appId: string;
+    companyName: string;
+    jobTitle: string;
+    markedApplied: boolean;
+  } | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const firstFetchSkipped = useRef(false);
@@ -266,6 +277,56 @@ export function JobBoardClient({
     setFilters(DEFAULT_FILTERS);
     window.history.replaceState(null, '', '/');
     void fetchJobs('', DEFAULT_FILTERS, 'newest', 1, false);
+  };
+
+  const handleApplyDirect = useCallback(
+    async (job: JobListItem) => {
+      if (!user) return;
+      try {
+        const res = await fetch('/api/applications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jobId: job.id,
+            companyName: job.company_name,
+            jobTitle: job.title,
+            applyUrl: job.apply_url,
+            status: 'saved',
+            dedupe: true,
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const appId = data?.application?.id;
+        if (!appId) return;
+        setApplyToast({
+          appId,
+          companyName: job.company_name,
+          jobTitle: job.title,
+          markedApplied: data.application.status === 'applied',
+        });
+      } catch {
+        // Non-blocking auto-log
+      }
+    },
+    [user]
+  );
+
+  const handleMarkToastApplied = async () => {
+    if (!applyToast) return;
+    const res = await fetch('/api/applications', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: applyToast.appId, status: 'applied' }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok) {
+      if (data?.trial) setTrial(data.trial);
+      setApplyToast((prev) => (prev ? { ...prev, markedApplied: true } : null));
+    } else if (res.status === 403 && data?.code === 'TRIAL_LIMIT_REACHED') {
+      if (data?.trial) setTrial(data.trial);
+      openUpgradeModal({ reason: data.reason, message: data.error });
+    }
   };
 
   const activeFilterCount =
@@ -489,7 +550,13 @@ export function JobBoardClient({
             <>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {jobs.map((job) => (
-                  <JobCard key={job.id} job={job} onPreview={setPreviewJob} />
+                  <JobCard
+                    key={job.id}
+                    job={job}
+                    onPreview={setPreviewJob}
+                    onOutreach={setOutreachJob}
+                    onApplyDirect={(j) => void handleApplyDirect(j)}
+                  />
                 ))}
               </div>
 
@@ -565,9 +632,9 @@ export function JobBoardClient({
       />
 
       {/* Mobile Bottom-Sheet Filter Drawer */}
-      {mobileFiltersOpen ? (
+      {mobileFiltersOpen && typeof document !== 'undefined' ? createPortal(
         <div
-          className="fixed inset-0 z-[60] flex items-end bg-black/75 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-[85] flex items-end bg-black/75 backdrop-blur-sm lg:hidden"
           onClick={() => setMobileFiltersOpen(false)}
         >
           <div
@@ -614,11 +681,56 @@ export function JobBoardClient({
               </Button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
 
       {/* Quick Job Detail Preview Drawer / Modal */}
       <JobPreviewModal job={previewJob} onClose={() => setPreviewJob(null)} />
+
+      {/* AI Outreach Slide-Over Drawer (LinkedIn Referral DM + Cold Recruiter Email) */}
+      <OutreachDrawer job={outreachJob} onClose={() => setOutreachJob(null)} />
+
+      {/* Non-intrusive Auto-Track Toast when clicking Apply Direct */}
+      {applyToast && typeof document !== 'undefined' ? createPortal(
+        <div
+          role="status"
+          data-testid="apply-logged-toast"
+          className="glass-surface fixed bottom-5 left-1/2 z-[85] flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#34D399]/40 bg-[#0B1220]/95 px-4 py-3 text-xs shadow-[0_16px_40px_rgba(0,0,0,0.8)]"
+        >
+          <span className="text-[#E2E8F0]">
+            {applyToast.markedApplied
+              ? `Marked Applied: ${applyToast.companyName}`
+              : `Logged to Applications — ${applyToast.companyName}`}
+          </span>
+          <div className="flex items-center gap-2">
+            {!applyToast.markedApplied ? (
+              <button
+                type="button"
+                onClick={() => void handleMarkToastApplied()}
+                className="rounded-md border border-[#34D399]/40 bg-[#10B981]/20 px-2.5 py-1 font-semibold text-[#6EE7B7] hover:bg-[#10B981]/30"
+              >
+                Mark as Applied
+              </button>
+            ) : null}
+            <Link
+              href="/applications"
+              className="rounded-md border border-[rgba(34,211,238,0.4)] bg-[#06B6D4]/15 px-2.5 py-1 font-semibold text-[#67E8F9] hover:bg-[#06B6D4]/25"
+            >
+              View Tracker
+            </Link>
+            <button
+              type="button"
+              onClick={() => setApplyToast(null)}
+              aria-label="Dismiss notification"
+              className="text-[#94A3B8] hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>,
+        document.body
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {
@@ -14,6 +14,10 @@ import {
   AlertTriangle,
   ArrowRight,
   ExternalLink,
+  UploadCloud,
+  Wrench,
+  Linkedin,
+  FileText,
 } from 'lucide-react';
 import {
   EMPTY_MASTER_PROFILE,
@@ -31,8 +35,12 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/components/AuthProvider';
+import { useUnifiedProfile } from '@/components/UnifiedProfileProvider';
+import { normalizeUnifiedProfile, type UnifiedMasterProfile } from '@/lib/career-types';
 import { AtsReadinessPanel } from '@/components/AtsReadinessPanel';
 import { AtsScoreProgressCard } from '@/components/AtsScoreProgressCard';
+import { ProjectBulletUpgrader } from '@/components/ProjectBulletUpgrader';
+import { LinkedInOptimizer } from '@/components/LinkedInOptimizer';
 
 const PdfPreview = dynamic(
   () => import('@/components/PdfPreview').then((m) => m.PdfPreview),
@@ -62,6 +70,10 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
     openUpgradeModal,
     refreshProfileMeta,
   } = useAuth();
+  const { saveProfile } = useUnifiedProfile();
+  const [studioTab, setStudioTab] = useState<'tailor' | 'project' | 'linkedin'>('tailor');
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const resumeUploadRef = useRef<HTMLInputElement | null>(null);
   const [profile, setProfile] = useState<MasterProfile>(EMPTY_MASTER_PROFILE);
   const [companyName, setCompanyName] = useState(job?.company_name ?? '');
   const [jobTitle, setJobTitle] = useState(job?.title ?? '');
@@ -228,6 +240,45 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
     );
   };
 
+  const handleMasterResumeUpload = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      setError('Please upload a valid PDF resume.');
+      return;
+    }
+    setUploadingPdf(true);
+    setError(null);
+    setNote(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/profile/parse', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data?.profile) {
+        setError(data?.error || 'Could not parse PDF resume.');
+        return;
+      }
+      const unifiedNext: UnifiedMasterProfile = normalizeUnifiedProfile({
+        ...(data.profile as Partial<UnifiedMasterProfile>),
+        basics: {
+          ...((data.profile as Partial<UnifiedMasterProfile>).basics || {}),
+          masterResumeText: String(data.extractedText || '').slice(0, 12000),
+          resumeUpdatedAt: new Date().toISOString(),
+        },
+      });
+      setProfile(unifiedNext as MasterProfile);
+      const saved = await saveProfile(unifiedNext);
+      setNote(
+        saved.ok
+          ? `Master Resume "${file.name}" parsed & saved to your unified Career Profile.`
+          : `Parsed "${file.name}". Sign in to save it to your unified Career Profile.`
+      );
+    } catch {
+      setError('Upload failed while parsing Master Resume PDF.');
+    } finally {
+      setUploadingPdf(false);
+    }
+  };
+
   const scoreBefore = Math.min(
     72,
     Math.max(
@@ -316,6 +367,90 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
         </div>
       </div>
 
+      {/* 3 Horizontal Resume Studio Sub-Tabs */}
+      <div
+        role="tablist"
+        aria-label="Resume Studio tools"
+        className="glass-surface mb-5 flex flex-wrap items-center gap-1.5 rounded-xl p-1.5"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={studioTab === 'tailor'}
+          data-testid="studio-tab-tailor"
+          onClick={() => setStudioTab('tailor')}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+            studioTab === 'tailor'
+              ? 'bg-[rgba(99,102,241,0.22)] text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.45)]'
+              : 'text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]'
+          }`}
+        >
+          <FileText className="h-3.5 w-3.5 text-[#A78BFA]" />
+          ATS &amp; Tailor
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={studioTab === 'project'}
+          data-testid="studio-tab-project"
+          onClick={() => setStudioTab('project')}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+            studioTab === 'project'
+              ? 'bg-[rgba(99,102,241,0.22)] text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.45)]'
+              : 'text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]'
+          }`}
+        >
+          <Wrench className="h-3.5 w-3.5 text-[#22D3EE]" />
+          Project Bullet Upgrader
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={studioTab === 'linkedin'}
+          data-testid="studio-tab-linkedin"
+          onClick={() => setStudioTab('linkedin')}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+            studioTab === 'linkedin'
+              ? 'bg-[rgba(99,102,241,0.22)] text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.45)]'
+              : 'text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]'
+          }`}
+        >
+          <Linkedin className="h-3.5 w-3.5 text-[#34D399]" />
+          LinkedIn Optimizer
+        </button>
+
+        {studioTab === 'tailor' ? (
+          <div className="ml-auto flex items-center gap-2">
+            <input
+              ref={resumeUploadRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleMasterResumeUpload(file);
+                e.target.value = '';
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={uploadingPdf}
+              onClick={() => resumeUploadRef.current?.click()}
+              className="h-8 text-[11px]"
+            >
+              {uploadingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#22D3EE]" />
+              ) : (
+                <UploadCloud className="h-3.5 w-3.5 text-[#22D3EE]" />
+              )}
+              {uploadingPdf ? 'Parsing...' : 'Update Master PDF'}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
       {note ? (
         <div className="pill-verified mb-4 rounded-lg px-4 py-2 text-xs">{note}</div>
       ) : null}
@@ -323,6 +458,12 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
         <div className="pill-trap mb-4 rounded-lg px-4 py-2 text-xs">{error}</div>
       ) : null}
 
+      {studioTab === 'project' ? (
+        <ProjectBulletUpgrader />
+      ) : studioTab === 'linkedin' ? (
+        <LinkedInOptimizer />
+      ) : (
+      <>
       {/* Mobile 2-Tab Switcher (< lg) */}
       <div className="glass-surface mb-4 grid grid-cols-2 gap-1.5 rounded-xl p-1.5 lg:hidden">
         <button
@@ -595,6 +736,8 @@ export function TailorStudio({ job = null, isCustom = false }: TailorStudioProps
           ) : null}
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

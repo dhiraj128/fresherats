@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Loader2,
   Lock,
@@ -16,6 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { formatRelativeTime } from '@/lib/utils';
 import { useAuth } from '@/components/AuthProvider';
 import { PrepKitDrawer } from '@/components/PrepKitDrawer';
+import { MockInterviewStudio } from '@/components/MockInterviewStudio';
 
 const PREP_PILLARS = [
   {
@@ -39,6 +41,18 @@ const PREP_PILLARS = [
     desc: 'Copy-ready message referencing your strongest matching project for LinkedIn outreach.',
   },
 ];
+
+function MockInterviewQueryBridge() {
+  const sp = useSearchParams();
+  return (
+    <MockInterviewStudio
+      initialCompany={sp.get('company') ?? ''}
+      initialRole={sp.get('role') ?? ''}
+      initialJd={sp.get('jd') ?? ''}
+      initialJobId={sp.get('jobId') ?? ''}
+    />
+  );
+}
 
 export function InterviewPrepClient() {
   const { user, plan, isPaid, loading: authLoading, isConfigured, signInWithGoogle } =
@@ -115,11 +129,10 @@ export function InterviewPrepClient() {
               : 'Included in Placement Complete — ₹599'}
           </Badge>
           <h1 className="font-heading text-3xl font-bold text-[#F8FAFC]">
-            Role Interview Prep Kit
+            AI Mock Interview Studio &amp; Prep Kit
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-[#94A3B8]">
-            Walk into every interview knowing the exact grill questions interviewers will
-            ask about your own projects — plus honest defense scripts for missing JD skills.
+            Practice live voice-and-text screening interviews with adaptive follow-ups and detailed scorecards, plus generate JD-specific Prep Kits grounded in your real resume.
           </p>
         </div>
         {hasPlacementComplete ? (
@@ -128,9 +141,34 @@ export function InterviewPrepClient() {
           </Button>
         ) : (
           <Button asChild variant="gradient" size="sm">
-            <Link href="/pricing">Unlock Placement Complete — ₹599</Link>
+            <Link href="/pricing">View Plans &amp; Unlock →</Link>
           </Button>
         )}
+      </div>
+
+      {/* Primary Experience: Live Adaptive AI Mock Interview Studio */}
+      <div className="mb-12">
+        <Suspense
+          fallback={
+            <div className="glass-surface flex h-64 items-center justify-center rounded-2xl">
+              <Loader2 className="h-6 w-6 animate-spin text-[#6366F1]" />
+            </div>
+          }
+        >
+          <MockInterviewQueryBridge />
+        </Suspense>
+      </div>
+
+      {/* Secondary Section: Existing Saved Role Prep Kits */}
+      <div className="mb-4 flex items-center justify-between border-t border-[rgba(255,255,255,0.08)] pt-8">
+        <div>
+          <h2 className="font-heading text-xl font-bold text-[#F8FAFC]">
+            Saved Role Interview Prep Kits
+          </h2>
+          <p className="mt-1 text-xs text-[#94A3B8]">
+            Written 5-tab playbooks tailored to each saved application in your vault.
+          </p>
+        </div>
       </div>
 
       {/* 4 Pillar Cards */}
