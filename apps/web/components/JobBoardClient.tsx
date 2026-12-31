@@ -439,6 +439,14 @@ export function JobBoardClient({
           <Link href="/tailor/custom" className="text-[#94A3B8] hover:text-[#F8FAFC]">
             Resume Studio →
           </Link>
+          <span>•</span>
+          <Link
+            href="/dashboard"
+            data-testid="home-career-analytics-link"
+            className="text-[#C7D2FE] hover:text-[#F8FAFC]"
+          >
+            Career Analytics
+          </Link>
           <span className="hidden lg:inline">•</span>
           <Link
             href="/extension"

@@ -20,6 +20,7 @@ import {
   StickyNote,
   Archive,
   Video,
+  BarChart3,
 } from 'lucide-react';
 import type {
   ApplicationStatus,
@@ -348,6 +349,18 @@ export function ApplicationsClient() {
               Table
             </button>
           </div>
+
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="border-[rgba(34,211,238,0.35)] text-[#67E8F9] hover:bg-[#06B6D4]/15"
+          >
+            <Link href="/dashboard" data-testid="tracker-analytics-link">
+              <BarChart3 className="h-3.5 w-3.5" />
+              Analytics ↗
+            </Link>
+          </Button>
 
           <button
             type="button"

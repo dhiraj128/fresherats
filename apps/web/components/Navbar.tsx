@@ -3,13 +3,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Puzzle, LogOut, Inbox, User as UserIcon, ChevronDown, Sparkles } from 'lucide-react';
+import {
+  Puzzle,
+  LogOut,
+  Inbox,
+  ChevronDown,
+  Sparkles,
+  BarChart3,
+  SlidersHorizontal,
+  Menu,
+  X,
+} from 'lucide-react';
 import { getPlanDisplayName } from '@fresher-ats/shared';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/components/AuthProvider';
 import { isAdminEmail } from '@/lib/support-config';
 
+// Exact 5 center tabs only — do NOT add Dashboard here
 const NAV_LINKS = [
   { href: '/', label: 'Jobs' },
   { href: '/tailor/custom', label: 'Resume Studio' },
@@ -23,16 +34,9 @@ const HAS_CHROME_STORE_URL = /^https?:\/\//i.test(CHROME_STORE_URL);
 
 export function Navbar() {
   const pathname = usePathname();
-  const {
-    user,
-    plan,
-    isPaid,
-    trial,
-    openAuthModal,
-    signOut,
-    isConfigured,
-  } = useAuth();
+  const { user, plan, isPaid, trial, openAuthModal, signOut, isConfigured } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -53,9 +57,9 @@ export function Navbar() {
     };
   }, [menuOpen]);
 
-  // Close menu when route changes
   useEffect(() => {
     setMenuOpen(false);
+    setMobileOpen(false);
   }, [pathname]);
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
@@ -74,10 +78,18 @@ export function Navbar() {
         .toUpperCase() || 'U'
     : 'U';
 
+  const isActive = (href: string) => {
+    if (href === '/') return pathname === '/';
+    if (href === '/prep') {
+      return pathname.startsWith('/prep') || pathname.startsWith('/interview-prep');
+    }
+    return pathname.startsWith(href.replace('/custom', ''));
+  };
+
   return (
     <header className="glass-surface sticky top-0 z-50 h-16 border-x-0 border-t-0">
-      <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Left: Brand Icon + FresherATS */}
+      <div className="mx-auto flex h-full w-full max-w-[1600px] items-center justify-between gap-4 px-5 sm:px-6 lg:px-10">
+        {/* Left Anchor: Brand Icon + FresherATS */}
         <Link href="/" className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
           <img
             src="/icon-96.png"
@@ -91,19 +103,19 @@ export function Navbar() {
           </span>
         </Link>
 
-        {/* Center Navigation (strict single-line links, no duplicate Extension text link) */}
-        <nav className="hidden shrink-0 items-center gap-1 md:flex" aria-label="Primary">
+        {/* Center Nav: Exact 5 Tabs Only with generous breathing room */}
+        <nav
+          className="hidden shrink-0 items-center gap-3 md:flex lg:gap-6 xl:gap-8"
+          aria-label="Primary"
+        >
           {NAV_LINKS.map((item) => {
-            const active =
-              item.href === '/'
-                ? pathname === '/'
-                : pathname.startsWith(item.href.replace('/custom', ''));
+            const active = isActive(item.href);
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  'shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                  'shrink-0 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-colors',
                   active
                     ? 'bg-[rgba(99,102,241,0.16)] text-[#F8FAFC] ring-1 ring-[rgba(99,102,241,0.35)]'
                     : 'text-[#94A3B8] hover:bg-[rgba(255,255,255,0.05)] hover:text-[#F8FAFC]'
@@ -115,8 +127,8 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Right: Single Install Extension button + Sign in / Avatar Dropdown */}
-        <div className="flex shrink-0 items-center gap-2.5">
+        {/* Right Anchor: Install Extension + Sign In / Avatar Dropdown */}
+        <div className="flex shrink-0 items-center gap-3">
           <Button
             asChild
             variant="outline"
@@ -167,7 +179,7 @@ export function Navbar() {
                 <div
                   role="menu"
                   data-testid="nav-avatar-menu"
-                  className="glass-surface absolute right-0 top-[calc(100%+10px)] z-[60] w-64 overflow-hidden rounded-xl border border-[rgba(99,102,241,0.35)] shadow-[0_20px_50px_-10px_rgba(0,0,0,0.85)]"
+                  className="absolute right-0 top-[calc(100%+10px)] z-[70] min-w-[260px] overflow-hidden rounded-xl border border-[rgba(99,102,241,0.45)] bg-[#0B1120] shadow-[0_24px_60px_-10px_rgba(0,0,0,0.95)]"
                 >
                   <div className="border-b border-[rgba(255,255,255,0.08)] px-4 py-3">
                     <p className="truncate text-sm font-semibold text-[#F8FAFC]">
@@ -184,13 +196,25 @@ export function Navbar() {
 
                   <div className="p-1.5 text-xs">
                     <Link
-                      href="/profile"
+                      href="/dashboard"
                       role="menuitem"
+                      data-testid="menu-career-analytics"
+                      onClick={() => setMenuOpen(false)}
+                      className="mb-0.5 flex items-center gap-2.5 whitespace-nowrap rounded-lg border border-[rgba(99,102,241,0.3)] bg-[rgba(99,102,241,0.14)] px-3 py-2 font-semibold text-[#F8FAFC] transition-colors hover:bg-[rgba(99,102,241,0.24)]"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
+                      Career Analytics
+                    </Link>
+
+                    <Link
+                      href="/extension"
+                      role="menuitem"
+                      data-testid="menu-unified-profile"
                       onClick={() => setMenuOpen(false)}
                       className="flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[#CBD5E1] transition-colors hover:bg-white/[0.06] hover:text-[#F8FAFC]"
                     >
-                      <UserIcon className="h-3.5 w-3.5 shrink-0 text-[#A78BFA]" />
-                      Master Profile
+                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#A78BFA]" />
+                      Unified Profile &amp; Extension
                     </Link>
 
                     {isAdmin ? (
@@ -235,8 +259,59 @@ export function Navbar() {
               Sign In
             </Button>
           )}
+
+          {/* Compact Mobile Menu Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileOpen}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 text-[#CBD5E1] hover:bg-white/[0.06] hover:text-white md:hidden"
+          >
+            {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
         </div>
       </div>
+
+      {/* Mobile Dropdown Drawer */}
+      {mobileOpen ? (
+        <div className="glass-surface border-b border-[rgba(99,102,241,0.3)] bg-[#090B14]/98 px-5 py-4 backdrop-blur-xl md:hidden">
+          <nav className="flex flex-col gap-1" aria-label="Mobile navigation">
+            {NAV_LINKS.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={cn(
+                  'rounded-lg px-3.5 py-2.5 text-sm font-medium',
+                  isActive(item.href)
+                    ? 'bg-[rgba(99,102,241,0.2)] text-[#F8FAFC]'
+                    : 'text-[#CBD5E1] hover:bg-white/[0.06]'
+                )}
+              >
+                {item.label}
+              </Link>
+            ))}
+            <div className="my-2 border-t border-white/10" />
+            <Link
+              href="/dashboard"
+              onClick={() => setMobileOpen(false)}
+              className="flex items-center gap-2 rounded-lg border border-[rgba(99,102,241,0.3)] bg-[rgba(99,102,241,0.14)] px-3.5 py-2.5 text-sm font-semibold text-[#F8FAFC]"
+            >
+              <BarChart3 className="h-4 w-4 text-[#22D3EE]" />
+              Career Analytics
+            </Link>
+            <Link
+              href="/extension"
+              onClick={() => setMobileOpen(false)}
+              className="flex items-center gap-2 rounded-lg px-3.5 py-2.5 text-sm text-[#67E8F9] hover:bg-white/[0.06]"
+            >
+              <Puzzle className="h-4 w-4" />
+              Install Extension &amp; Profile
+            </Link>
+          </nav>
+        </div>
+      ) : null}
     </header>
   );
 }
