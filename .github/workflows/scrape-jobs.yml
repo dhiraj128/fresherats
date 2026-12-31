@@ -2,8 +2,8 @@ name: Scrape Direct-ATS Fresher Jobs
 
 on:
   schedule:
-    # Twice daily at 02:00 and 14:00 UTC (07:30 and 19:30 IST)
-    - cron: '0 2,14 * * *'
+    # Every 6 hours (4x daily) at 03:30, 09:30, 15:30, and 21:30 UTC (09:00, 15:00, 21:00, and 03:00 IST)
+    - cron: '30 3,9,15,21 * * *'
   workflow_dispatch:
 
 jobs:
