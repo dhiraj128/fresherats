@@ -1,4 +1,5 @@
 import type {
+  InterviewDifficulty,
   InterviewQuestionReview,
   InterviewRoundMode,
   InterviewScorecard,
@@ -341,25 +342,65 @@ ${profileContext ? `SUPPLEMENTARY SAVED PROFILE FACTS (use only if true):\n${pro
   };
 }
 
-function getRoundFocusInstructions(mode: InterviewRoundMode, totalQuestions: number): string {
+function getDifficultyInstructions(difficulty: InterviewDifficulty): {
+  label: string;
+  guidance: string;
+  targetMin: number;
+  targetMax: number;
+  maxConsecutiveFollowUps: number;
+} {
+  if (difficulty === 'basic') {
+    return {
+      label: 'Basic',
+      targetMin: 6,
+      targetMax: 8,
+      maxConsecutiveFollowUps: 1,
+      guidance:
+        'Difficulty: BASIC (warm fresher screening). Focus on core fundamentals, clear intro, straightforward resume/project walkthrough, and gentle 1-step clarifying follow-ups. Wrap up naturally once core fundamentals are covered (around 6–8 questions total — never announce a fixed question count).',
+    };
+  }
+  if (difficulty === 'hard') {
+    return {
+      label: 'Hard',
+      targetMin: 10,
+      targetMax: 15,
+      maxConsecutiveFollowUps: 3,
+      guidance:
+        'Difficulty: HARD (high-bar rigorous technical grilling). Challenge assumptions, probe edge cases, scalability, failure modes, debugging, and design trade-offs. Use multi-layered follow-ups (2–3 deep probes on the same topic when warranted) before shifting topics. Naturally cover substantial ground (around 10–15 questions total — never announce a fixed question count).',
+    };
+  }
+  return {
+    label: 'Medium',
+    targetMin: 8,
+    targetMax: 12,
+    maxConsecutiveFollowUps: 2,
+    guidance:
+      'Difficulty: MEDIUM (realistic product-company fresher interview). Balance practical coding/domain scenarios, resume trade-offs, and pointed follow-ups whenever an answer lacks depth or metrics. Wrap up naturally once strong signal is gathered (around 8–12 questions total — never announce a fixed question count).',
+  };
+}
+
+function getRoundFocusInstructions(mode: InterviewRoundMode): string {
   if (mode === 'project_deep_dive') {
-    return `Round Focus: Resume & Project Deep-Dive (${totalQuestions} main questions). Probe architecture decisions, bottlenecks, trade-offs, testing/deployment, and exact personal contribution on the candidate's REAL projects.`;
+    return 'Round Focus: Resume & Project Deep-Dive. Probe architecture decisions, bottlenecks, trade-offs, testing/deployment, and exact personal contribution on the candidate\'s REAL projects.';
   }
   if (mode === 'technical') {
-    return `Round Focus: Role Technical (${totalQuestions} main questions). Ask practical core fundamentals, debugging scenarios, SQL/API/system thinking, and stack-specific questions matched to the target role and JD.`;
+    return 'Round Focus: Role Technical. Ask practical core fundamentals, debugging scenarios, SQL/API/system thinking, and stack-specific questions matched to the target role and JD.';
   }
   if (mode === 'hr_behavioral') {
-    return `Round Focus: HR & Behavioral (${totalQuestions} main questions). Ask real Indian campus/fresher screening questions (STAR conflict/ownership story, learning from failure, relocation/notice, why this role/company, expectations).`;
+    return 'Round Focus: HR & Behavioral. Ask real Indian campus/fresher screening questions (STAR conflict/ownership story, learning from failure, relocation/notice, why this role/company, expectations).';
   }
-  return `Round Focus: Full Mix (${totalQuestions} main questions). Progress naturally: Q1 warm intro/background → Q2–Q3 Project Deep-Dive → Q4–Q5 Role Technical → Q6 Behavioral/HR closing.`;
+  return 'Round Focus: Full Mix. Progress naturally through intro/background → Project Deep-Dive → Role Technical → Behavioral/HR closing.';
 }
+
+const SAFETY_MAX_TURNS = 20;
 
 export async function runInterviewTurn(params: {
   targetRole: string;
   companyName: string;
   jdText: string;
   roundMode: InterviewRoundMode;
-  totalQuestions: number;
+  difficulty?: InterviewDifficulty;
+  totalQuestions?: number;
   questionsAsked: number;
   isSample: boolean;
   messages: InterviewTurnMessage[];
@@ -377,7 +418,7 @@ export async function runInterviewTurn(params: {
     companyName,
     jdText,
     roundMode,
-    totalQuestions,
+    difficulty = 'medium',
     questionsAsked,
     isSample,
     messages,
@@ -385,13 +426,23 @@ export async function runInterviewTurn(params: {
   } = params;
 
   const isOpener = messages.length === 0;
+  const candidateTurnCount = messages.filter((m) => m.role === 'candidate').length;
   const lastCandidateMsg = [...messages].reverse().find((m) => m.role === 'candidate');
-  const previousFollowUp = [...messages].reverse().find((m) => m.role === 'interviewer')?.isFollowUp ?? false;
+  const recentInterviewerMsgs = [...messages].reverse().filter((m) => m.role === 'interviewer');
+  let consecutiveFollowUps = 0;
+  for (const m of recentInterviewerMsgs) {
+    if (m.isFollowUp) consecutiveFollowUps += 1;
+    else break;
+  }
+
+  const diff = getDifficultyInstructions(difficulty);
+  const canFollowUp = !isOpener && consecutiveFollowUps < diff.maxConsecutiveFollowUps;
+  const hitSafetyCeiling = !isSample && candidateTurnCount >= SAFETY_MAX_TURNS;
   const isFinalSampleFeedback = isSample && !isOpener;
   const resumeSummary = summarizeProfileForLlm(profile);
 
   const systemPrompt = isFinalSampleFeedback
-    ? `You are a sharp, warm Indian tech interviewer giving instant post-answer coaching on a 1-question interactive demo screening.
+    ? `You are Ananya, a sharp, warm Indian tech interviewer giving instant post-answer coaching on a 1-question interactive demo screening.
 Read the candidate's actual answer carefully against the question and their resume.
 Return ONLY valid JSON:
 {
@@ -401,19 +452,22 @@ Return ONLY valid JSON:
   "isFollowUp": true,
   "shouldConclude": true
 }`
-    : `You are a warm, sharp, experienced Indian Hiring Manager / Tech Interviewer conducting a real live screening interview.
-${getRoundFocusInstructions(roundMode, totalQuestions)}
+    : `You are Ananya, a warm, sharp, experienced Indian Hiring Manager / Technical Interviewer conducting a real live video screening interview.
+${getRoundFocusInstructions(roundMode)}
+${diff.guidance}
 
 BEHAVIOR & INTELLIGENCE RULES:
-1. Sound completely human and conversational — brief natural transitions ("Got it, makes sense.", "Interesting approach —", "Nice, let's zoom into that."). Never robotic or overly long.
+1. Sound completely human and conversational — brief natural transitions ("Got it, makes sense.", "Interesting approach —", "Nice, let's zoom into that."). Never mention a fixed question cap or total question number!
 2. Read the candidate's actual resume AND their previous answer on every turn.
-3. Ask ONLY ONE question per turn. Keep total reply concise (2–4 crisp sentences max) so it sounds great spoken aloud via speech synthesis!
+3. Ask ONLY ONE question per turn. Keep total reply concise (2–4 crisp sentences max) so it sounds natural spoken aloud via speech synthesis.
 4. ADAPTIVE FOLLOW-UP RULE:
-   - If this is NOT the opener AND the candidate's last answer is vague, one-line, generic, or skipped the "how/why" AND you did NOT already ask a follow-up on the previous turn: set "isFollowUp": true and ask 1 targeted follow-up probing their exact contribution, trade-off, edge case, or metric.
-   - Otherwise move smoothly to the NEXT main topic/question ("isFollowUp": false) so the interview stays paced.
-5. Current state: main questions already asked = ${questionsAsked} of ${totalQuestions}.
-   - If this is the opener (0 messages): greet the candidate by first name if known, welcome them warmly to the ${targetRole}${companyName ? ` screening for ${companyName}` : ''}, and ask Question 1.
-   - If main questions asked >= ${totalQuestions} and you aren't probing a final vague answer: thank them warmly, summarize in 1 line, and set "shouldConclude": true without asking another question.
+   - If this is NOT the opener AND the candidate's last answer is vague, short, generic, or skipped the "how/why" (or for Hard difficulty, deserves deeper probing of edge cases/trade-offs/scalability) AND consecutive follow-ups so far (${consecutiveFollowUps}) < ${diff.maxConsecutiveFollowUps}: set "isFollowUp": true and ask 1 targeted follow-up probing their exact contribution, trade-off, edge case, or metric.
+   - Otherwise transition smoothly to a fresh topic/question ("isFollowUp": false).
+5. DYNAMIC PACING (NO FIXED CAP):
+   - Main questions asked so far: ${questionsAsked}. Total candidate answers so far: ${candidateTurnCount}.
+   - If opener (0 messages): warmly greet the candidate by first name if known, introduce yourself briefly as Ananya for the ${targetRole}${companyName ? ` interview at ${companyName}` : ''}, and ask the opening question.
+   - If ${hitSafetyCeiling ? 'TRUE (SAFETY CEILING REACHED — conclude warmly NOW!)' : `you have gathered enough signal after at least ${diff.targetMin} main questions (or around ${diff.targetMax} max)`}: thank the candidate warmly, share a crisp 1-line closing remark, and set "shouldConclude": true with NO new question.
+   - Otherwise keep going naturally with "shouldConclude": false.
 6. Return ONLY valid JSON:
 {
   "reply": "natural spoken interviewer turn",
@@ -423,18 +477,19 @@ BEHAVIOR & INTELLIGENCE RULES:
 }`;
 
   const transcript = messages
-    .map((m) => `${m.role === 'interviewer' ? 'INTERVIEWER' : 'CANDIDATE'}${m.isFollowUp ? ' [follow-up]' : ''}: ${m.content}`)
+    .map((m) => `${m.role === 'interviewer' ? 'ANANYA' : 'CANDIDATE'}${m.isFollowUp ? ' [follow-up]' : ''}: ${m.content}`)
     .join('\n\n');
 
   const userPrompt = `TARGET ROLE: ${targetRole}${companyName ? ` at ${companyName}` : ''}
+DIFFICULTY: ${diff.label.toUpperCase()}
 JD EXCERPT: ${jdText ? jdText.slice(0, 2800) : 'No JD supplied — focus on target role and resume.'}
 CANDIDATE PROFILE / RESUME:
 ${resumeSummary || 'No saved resume yet — tailor questions gently to the target role.'}
 
 CONVERSATION SO FAR:
-${transcript || '(No messages yet — deliver the natural opening greeting + Question 1.)'}
+${transcript || '(No messages yet — deliver the natural opening greeting + first question.)'}
 
-PREVIOUS INTERVIEWER TURN WAS FOLLOW-UP: ${previousFollowUp}
+CONSECUTIVE FOLLOW-UPS SO FAR: ${consecutiveFollowUps}
 LAST CANDIDATE ANSWER WORD COUNT: ${lastCandidateMsg ? lastCandidateMsg.content.trim().split(/\s+/).length : 0}`;
 
   const raw = await callGeminiStrictJson<{
@@ -452,15 +507,15 @@ LAST CANDIDATE ANSWER WORD COUNT: ${lastCandidateMsg ? lastCandidateMsg.content.
 
   const isFollowUp = isFinalSampleFeedback
     ? true
-    : Boolean(raw.isFollowUp) && !previousFollowUp && !isOpener;
+    : Boolean(raw.isFollowUp) && canFollowUp && !hitSafetyCeiling;
   const shouldConclude = isFinalSampleFeedback
     ? true
-    : Boolean(raw.shouldConclude) || (questionsAsked >= totalQuestions && !isFollowUp);
+    : hitSafetyCeiling || (Boolean(raw.shouldConclude) && questionsAsked >= diff.targetMin);
   const nextQuestionsAsked = shouldConclude
     ? questionsAsked
     : isFollowUp
       ? questionsAsked
-      : Math.min(totalQuestions, questionsAsked + 1);
+      : questionsAsked + 1;
 
   return {
     reply,

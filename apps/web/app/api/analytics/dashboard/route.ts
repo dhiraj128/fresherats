@@ -6,6 +6,7 @@ import {
   type ProctoringReport,
   type UnifiedMasterProfile,
 } from '@/lib/career-types';
+import { hasProOrComplete } from '@/lib/plan-gates';
 import { createSupabasePublicClient, resolveAuthContext } from '@/lib/supabase-server';
 import { loadUserEntitlements } from '@/lib/trial';
 
@@ -517,6 +518,10 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     hasActivity: apps.length > 0 || scoredSessions.length > 0,
+    tierAccess: {
+      fullAnalytics: hasProOrComplete(ent.plan, ent.planExpiresAt),
+      plan: ent.plan,
+    },
     profile: profileStats,
     pipeline: {
       stageCounts,

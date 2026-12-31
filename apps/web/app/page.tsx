@@ -10,9 +10,9 @@ import {
   buildWebSiteJsonLd,
   SITE_URL,
 } from '@/lib/seo';
-import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
+import { createSupabasePublicClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export const metadata: Metadata = {
   alternates: {
@@ -40,7 +40,7 @@ export default async function JobsPage() {
   let dataSource: 'supabase' | 'local' = 'local';
 
   if (isSupabaseServerConfigured()) {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (supabase) {
       const [jobsRes, trapRes, liveCounts] = await Promise.all([
         supabase

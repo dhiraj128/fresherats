@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { runInterviewTurn } from '@/lib/career-llm';
 import {
-  ROUND_MODE_META,
   normalizeUnifiedProfile,
+  type InterviewDifficulty,
   type InterviewRoundMode,
   type InterviewSessionRecord,
   type InterviewTurnMessage,
   type UnifiedMasterProfile,
 } from '@/lib/career-types';
+import { hasPlacementComplete } from '@/lib/plan-gates';
 import { resolveAuthContext } from '@/lib/supabase-server';
 import { loadUserEntitlements } from '@/lib/trial';
 
@@ -17,6 +18,7 @@ const VALID_MODES = new Set<InterviewRoundMode>([
   'technical',
   'hr_behavioral',
 ]);
+const VALID_DIFFICULTIES = new Set<InterviewDifficulty>(['basic', 'medium', 'hard']);
 
 export async function GET(request: Request) {
   const auth = await resolveAuthContext(request);
@@ -29,6 +31,8 @@ export async function GET(request: Request) {
   }
 
   const ent = await loadUserEntitlements(auth);
+  const unlocked = hasPlacementComplete(ent.plan, ent.planExpiresAt);
+
   const { data, error } = await auth.supabase
     .from('interview_sessions')
     .select('*')
@@ -42,7 +46,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     sessions: (data ?? []) as InterviewSessionRecord[],
-    unlocked: ent.isPaid,
+    unlocked,
     plan: ent.plan,
     mode: 'supabase',
   });
@@ -52,7 +56,7 @@ export async function POST(request: Request) {
   const auth = await resolveAuthContext(request);
   if (!auth) {
     return NextResponse.json(
-      { error: 'Please sign in to start an AI Mock Interview.' },
+      { error: 'Please sign in to start a proctored AI Mock Interview.' },
       { status: 401 }
     );
   }
@@ -63,6 +67,7 @@ export async function POST(request: Request) {
     jdText?: string;
     jobId?: string | null;
     roundMode?: InterviewRoundMode;
+    difficulty?: InterviewDifficulty;
   };
   try {
     body = await request.json();
@@ -83,11 +88,15 @@ export async function POST(request: Request) {
   const jdText = (body.jdText ?? '').trim().slice(0, 6000);
   const roundMode: InterviewRoundMode =
     body.roundMode && VALID_MODES.has(body.roundMode) ? body.roundMode : 'full_mix';
+  const difficulty: InterviewDifficulty =
+    body.difficulty && VALID_DIFFICULTIES.has(body.difficulty) ? body.difficulty : 'medium';
 
-  // Plan gating: Active paid plans (including 1-Month Starter Pack, Pro Apply, Placement Complete)
-  // get full unlimited adaptive sessions. Free/expired users get 1 live interactive sample Q + feedback.
-  const isSample = !ent.isPaid;
-  const totalQuestions = isSample ? 1 : ROUND_MODE_META[roundMode].totalQuestions;
+  // STRICT PLAN GATE: Only active Placement Complete (₹599) unlocks full dynamic mock interviews.
+  // Free, Starter (₹99), and Pro Apply (₹299) get strictly 1 proctored sample question.
+  const unlocked = hasPlacementComplete(ent.plan, ent.planExpiresAt);
+  const isSample = !unlocked;
+  // 0 denotes dynamic adaptive length (no fixed 6-question cap)
+  const totalQuestions = isSample ? 1 : 0;
 
   try {
     const opener = await runInterviewTurn({
@@ -95,7 +104,7 @@ export async function POST(request: Request) {
       companyName,
       jdText,
       roundMode,
-      totalQuestions,
+      difficulty,
       questionsAsked: 0,
       isSample,
       messages: [],
@@ -121,6 +130,7 @@ export async function POST(request: Request) {
         target_role: targetRole,
         jd_text: jdText,
         round_mode: roundMode,
+        difficulty,
         total_questions: totalQuestions,
         questions_asked: 1,
         is_sample: isSample,
@@ -131,7 +141,7 @@ export async function POST(request: Request) {
         created_at: now,
         updated_at: now,
       };
-      return NextResponse.json({ session: localSession, unlocked: ent.isPaid }, { status: 201 });
+      return NextResponse.json({ session: localSession, unlocked }, { status: 201 });
     }
 
     const { data, error } = await auth.supabase
@@ -143,6 +153,7 @@ export async function POST(request: Request) {
         target_role: targetRole,
         jd_text: jdText,
         round_mode: roundMode,
+        difficulty,
         total_questions: totalQuestions,
         questions_asked: 1,
         is_sample: isSample,
@@ -157,7 +168,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { session: data as InterviewSessionRecord, unlocked: ent.isPaid },
+      { session: data as InterviewSessionRecord, unlocked },
       { status: 201 }
     );
   } catch (err) {

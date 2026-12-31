@@ -2,14 +2,14 @@ import { NextResponse } from 'next/server';
 import { ROLE_CATEGORIES, type JobListItem } from '@fresher-ats/shared';
 import { fetchSectorCounts, emptySectorCounts } from '@/lib/job-counts';
 import { SAMPLE_JOBS } from '@/lib/sample-data';
-import { createSupabaseServerClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
+import { createSupabasePublicClient, isSupabaseServerConfigured } from '@/lib/supabase-server';
 
 // Strict egress-safe column projection: NEVER select jd_text in list queries!
 const LIST_COLUMNS =
   'id, ats_type, company_name, title, role_category, location, is_remote, apply_url, extracted_skills, is_true_fresher, trap_reason, posted_at, last_seen_at';
 
 const CACHE_HEADERS = {
-  'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+  'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
 };
 
 function sanitizeLikeTerm(raw: string): string {
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
   })();
 
   if (isSupabaseServerConfigured()) {
-    const supabase = await createSupabaseServerClient();
+    const supabase = createSupabasePublicClient();
     if (supabase) {
       let queryBuilder = supabase
         .from('jobs')

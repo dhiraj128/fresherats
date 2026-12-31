@@ -60,33 +60,55 @@ export type InterviewRoundMode =
   | 'technical'
   | 'hr_behavioral';
 
+export type InterviewDifficulty = 'basic' | 'medium' | 'hard';
+
+export const DIFFICULTY_META: Record<
+  InterviewDifficulty,
+  { label: string; description: string; badgeClass: string }
+> = {
+  basic: {
+    label: 'Basic',
+    description:
+      'Warm fresher screening covering fundamentals, intro, straightforward project walkthrough, and gentle clarifying follow-ups.',
+    badgeClass: 'border-[#34D399]/45 bg-[#064E3B]/45 text-[#6EE7B7]',
+  },
+  medium: {
+    label: 'Medium',
+    description:
+      'Realistic product-company interview balancing coding/domain scenarios, resume trade-offs, and pointed follow-ups on shallow answers.',
+    badgeClass: 'border-[#22D3EE]/45 bg-[#06B6D4]/20 text-[#67E8F9]',
+  },
+  hard: {
+    label: 'Hard',
+    description:
+      'High-bar technical grilling challenging assumptions, edge cases, scalability, debugging, and design with multi-layered probes.',
+    badgeClass: 'border-[#F43F5E]/45 bg-[#4C0519]/50 text-[#FDA4AF]',
+  },
+};
+
 export const ROUND_MODE_META: Record<
   InterviewRoundMode,
-  { label: string; shortLabel: string; description: string; totalQuestions: number }
+  { label: string; shortLabel: string; description: string }
 > = {
   full_mix: {
-    label: 'Full Mix (6 Qs)',
+    label: 'Full Mix',
     shortLabel: 'Full Mix',
-    description: 'Intro → Project Deep-Dive → Technical → Behavioral screening flow.',
-    totalQuestions: 6,
+    description: 'Intro → Project Deep-Dive → Technical → Behavioral adaptive screening flow.',
   },
   project_deep_dive: {
     label: 'Resume & Project Deep-Dive',
     shortLabel: 'Projects',
     description: 'Probes architecture choices, trade-offs, debugging, and ownership.',
-    totalQuestions: 5,
   },
   technical: {
     label: 'Role Technical',
     shortLabel: 'Technical',
     description: 'Core fundamentals, practical problem solving, and JD stack scenarios.',
-    totalQuestions: 5,
   },
   hr_behavioral: {
     label: 'HR / Behavioral',
     shortLabel: 'HR & Fit',
     description: 'STAR stories, communication clarity, expectations, and team fit.',
-    totalQuestions: 5,
   },
 };
 
@@ -221,6 +243,7 @@ export interface InterviewSessionRecord {
   target_role: string;
   jd_text: string;
   round_mode: InterviewRoundMode;
+  difficulty?: InterviewDifficulty;
   total_questions: number;
   questions_asked: number;
   is_sample: boolean;

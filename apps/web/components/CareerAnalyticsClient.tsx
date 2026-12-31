@@ -60,6 +60,10 @@ interface SkillItem {
 
 interface DashboardPayload {
   hasActivity: boolean;
+  tierAccess?: {
+    fullAnalytics: boolean;
+    plan: string;
+  };
   profile: {
     completenessPct: number;
     completedCount: number;
@@ -242,6 +246,25 @@ export function CareerAnalyticsClient() {
 
   const hasVelocityData = data.weeklyVelocity.some(
     (w) => w.applications > 0 || w.interviews > 0
+  );
+  const fullAnalytics = Boolean(data.tierAccess?.fullAnalytics);
+
+  const LockedChartOverlay = ({ label }: { label: string }) => (
+    <div
+      data-testid="dashboard-locked-overlay"
+      className="flex h-[270px] flex-col items-center justify-center gap-3 rounded-xl border border-[rgba(99,102,241,0.35)] bg-[#070B16]/85 p-6 text-center"
+    >
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[rgba(34,211,238,0.35)] bg-[#06B6D4]/10">
+        <Lock className="h-5 w-5 text-[#22D3EE]" />
+      </span>
+      <p className="font-heading text-sm font-bold text-[#F8FAFC]">{label}</p>
+      <p className="max-w-xs text-[11px] leading-relaxed text-[#94A3B8]">
+        Included in <strong>Pro Apply (₹299 / 3 months)</strong> and <strong>Placement Complete (₹599)</strong>. Free &amp; Starter see KPI cards + Application Funnel.
+      </p>
+      <Button asChild variant="gradient" size="sm">
+        <Link href="/pricing?plan=pro_apply">Unlock Full Analytics (₹299) →</Link>
+      </Button>
+    </div>
   );
 
   return (
@@ -487,24 +510,28 @@ export function CareerAnalyticsClient() {
             </p>
           </div>
 
-          <div className="h-[270px] w-full min-w-0" data-testid="chart-radar">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart data={data.readinessRadar} outerRadius="72%">
-                <PolarGrid stroke="rgba(255,255,255,0.12)" />
-                <PolarAngleAxis dataKey="axis" stroke="#CBD5E1" fontSize={11} />
-                <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fill: '#64748B', fontSize: 10 }} />
-                <Radar
-                  name="Readiness"
-                  dataKey="score"
-                  stroke="#22D3EE"
-                  fill="#6366F1"
-                  fillOpacity={0.45}
-                  isAnimationActive={false}
-                />
-                <Tooltip contentStyle={DARK_TOOLTIP_STYLE} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
+          {!fullAnalytics ? (
+            <LockedChartOverlay label="5-Axis Career Readiness Radar" />
+          ) : (
+            <div className="h-[270px] w-full min-w-0" data-testid="chart-radar">
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart data={data.readinessRadar} outerRadius="72%">
+                  <PolarGrid stroke="rgba(255,255,255,0.12)" />
+                  <PolarAngleAxis dataKey="axis" stroke="#CBD5E1" fontSize={11} />
+                  <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fill: '#64748B', fontSize: 10 }} />
+                  <Radar
+                    name="Readiness"
+                    dataKey="score"
+                    stroke="#22D3EE"
+                    fill="#6366F1"
+                    fillOpacity={0.45}
+                    isAnimationActive={false}
+                  />
+                  <Tooltip contentStyle={DARK_TOOLTIP_STYLE} />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       </div>
 
@@ -521,7 +548,9 @@ export function CareerAnalyticsClient() {
             </p>
           </div>
 
-          {!hasVelocityData ? (
+          {!fullAnalytics ? (
+            <LockedChartOverlay label="Weekly Job-Hunt Momentum" />
+          ) : !hasVelocityData ? (
             <div className="flex h-[270px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-white/10 text-center">
               <BarChart3 className="h-7 w-7 text-[#64748B]" />
               <p className="text-xs text-[#94A3B8]">
@@ -587,7 +616,9 @@ export function CareerAnalyticsClient() {
             </p>
           </div>
 
-          {data.interview.trend.length === 0 ? (
+          {!fullAnalytics ? (
+            <LockedChartOverlay label="Mock Interview & Integrity Trend" />
+          ) : data.interview.trend.length === 0 ? (
             <div className="flex h-[270px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-white/10 text-center">
               <Video className="h-7 w-7 text-[#64748B]" />
               <p className="text-xs text-[#94A3B8]">
@@ -635,7 +666,9 @@ export function CareerAnalyticsClient() {
             </Badge>
           </div>
 
-          {skillChartData.length === 0 ? (
+          {!fullAnalytics ? (
+            <LockedChartOverlay label="Target-Role Skill-Gap Analyzer" />
+          ) : skillChartData.length === 0 ? (
             <div className="flex h-[280px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-white/10 text-center">
               <Sparkles className="h-7 w-7 text-[#64748B]" />
               <p className="text-xs text-[#94A3B8]">

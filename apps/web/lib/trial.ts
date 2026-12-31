@@ -211,7 +211,13 @@ export async function loadUserEntitlements(
 
 export async function consumeUsageAtomically(params: {
   auth: AuthContext;
-  action: 'tailor' | 'auto_apply' | 'answer_question';
+  action:
+    | 'tailor'
+    | 'auto_apply'
+    | 'answer_question'
+    | 'outreach'
+    | 'linkedin_optimize'
+    | 'project_upgrade';
   limit: number | null;
   since: string | null;
   jobId?: string | null;

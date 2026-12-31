@@ -41,8 +41,10 @@ import { Label } from '@/components/ui/label';
 import { formatRelativeTime } from '@/lib/utils';
 import {
   buildProctoringReport,
+  DIFFICULTY_META,
   PROCTORING_PENALTIES,
   ROUND_MODE_META,
+  type InterviewDifficulty,
   type InterviewRoundMode,
   type InterviewScorecard,
   type InterviewSessionRecord,
@@ -96,7 +98,8 @@ export function MockInterviewStudio({
   initialJd,
   initialJobId,
 }: MockInterviewStudioProps) {
-  const { user, isPaid, isConfigured, openAuthModal } = useAuth();
+  const { user, plan, isPaid, isConfigured, openAuthModal } = useAuth();
+  const hasPlacementComplete = isPaid && plan === 'placement_complete';
   const { profile } = useUnifiedProfile();
 
   const [view, setView] = useState<StudioView>('setup');
@@ -107,6 +110,8 @@ export function MockInterviewStudio({
   const [jdText, setJdText] = useState(initialJd || '');
   const [selectedJobId, setSelectedJobId] = useState<string>(initialJobId || '');
   const [roundMode, setRoundMode] = useState<InterviewRoundMode>('full_mix');
+  const [difficulty, setDifficulty] = useState<InterviewDifficulty>('medium');
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [recentJobs, setRecentJobs] = useState<JobOption[]>([]);
 
   const [sessions, setSessions] = useState<InterviewSessionRecord[]>([]);
@@ -473,6 +478,7 @@ export function MockInterviewStudio({
     if (view !== 'live' || sampleCompleted) return;
     const id = window.setInterval(() => {
       setTimerLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(id);
   }, [view, sampleCompleted]);
@@ -738,6 +744,7 @@ export function MockInterviewStudio({
     setProctoringEvents([]);
     setIntegrityScore(100);
     setWarningBanner(null);
+    setElapsedSeconds(0);
 
     try {
       // Enter browser fullscreen as part of the user gesture
@@ -759,6 +766,7 @@ export function MockInterviewStudio({
           jdText: jdText.trim(),
           jobId: selectedJobId || null,
           roundMode,
+          difficulty,
         }),
       });
       const data = await res.json();
@@ -906,6 +914,13 @@ export function MockInterviewStudio({
   const formattedTimer = `${String(Math.floor(timerLeft / 60)).padStart(2, '0')}:${String(
     timerLeft % 60
   ).padStart(2, '0')}`;
+  const elapsedFormatted = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(
+    elapsedSeconds % 60
+  ).padStart(2, '0')}`;
+  const activeDiff: InterviewDifficulty =
+    activeSession?.difficulty === 'basic' || activeSession?.difficulty === 'hard'
+      ? activeSession.difficulty
+      : 'medium';
 
   const focusMeta: Record<FaceFocusState, { label: string; cls: string }> = {
     initializing: { label: 'Initializing Vision...', cls: 'text-[#CBD5E1] border-white/15 bg-black/50' },
@@ -923,9 +938,9 @@ export function MockInterviewStudio({
       {/* Top Status / Plan Banner */}
       <div className="glass-surface flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[rgba(99,102,241,0.3)] px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={isPaid ? 'verified' : 'cyan'} className="font-mono text-[10px]">
-            {isPaid
-              ? 'Full Proctored Mock Interviews Unlocked'
+          <Badge variant={hasPlacementComplete ? 'verified' : 'cyan'} className="font-mono text-[10px]">
+            {hasPlacementComplete
+              ? 'Placement Complete — Unlimited Proctored Interviews'
               : 'Interactive Demo — 1 Proctored Sample Question'}
           </Badge>
           {profile.basics.fullName ? (
@@ -946,9 +961,9 @@ export function MockInterviewStudio({
               New Session
             </Button>
           ) : null}
-          {!isPaid ? (
+          {!hasPlacementComplete ? (
             <Button asChild variant="gradient" size="sm">
-              <Link href="/pricing">Unlock 1-Month Plan →</Link>
+              <Link href="/pricing?plan=placement_complete">Unlock Placement Complete (₹599) →</Link>
             </Button>
           ) : null}
         </div>
@@ -979,7 +994,7 @@ export function MockInterviewStudio({
                     Camera, Microphone &amp; Fullscreen Required
                   </h2>
                   <p className="mt-0.5 text-xs text-[#94A3B8]">
-                    Runs 100% locally in your browser (₹0 extra cost, zero video uploaded). Live camera and microphone verification is required before entering.
+                    (100% private &amp; on-device — zero video is ever uploaded or stored). Live camera and microphone verification is required before entering.
                   </p>
                 </div>
                 <Button
@@ -1161,6 +1176,35 @@ export function MockInterviewStudio({
                 </div>
               ) : null}
 
+              {/* Difficulty Selector: Basic / Medium / Hard */}
+              <div className="space-y-2">
+                <Label>Select Difficulty Level</Label>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {(['basic', 'medium', 'hard'] as InterviewDifficulty[]).map((lvl) => {
+                    const meta = DIFFICULTY_META[lvl];
+                    const active = difficulty === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setDifficulty(lvl)}
+                        data-testid={`difficulty-${lvl}`}
+                        className={`rounded-xl border p-3.5 text-left transition-all ${
+                          active
+                            ? `${meta.badgeClass} ring-1 ring-white/25`
+                            : 'border-[rgba(255,255,255,0.08)] bg-[rgba(9,11,20,0.5)] text-[#CBD5E1] hover:border-[rgba(255,255,255,0.2)]'
+                        }`}
+                      >
+                        <p className="font-heading text-xs font-bold">{meta.label}</p>
+                        <p className="mt-1 text-[11px] leading-snug text-[#94A3B8]">
+                          {meta.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="space-y-2">
                 <Label>Select Round Mode</Label>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1289,10 +1333,23 @@ export function MockInterviewStudio({
                         {ROUND_MODE_META[sess.round_mode as InterviewRoundMode]?.shortLabel ||
                           sess.round_mode}
                       </p>
-                      <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10px] text-[#64748B]">
-                          {formatRelativeTime(sess.created_at)}
-                        </span>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded-full border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                              DIFFICULTY_META[
+                                sess.difficulty === 'basic' || sess.difficulty === 'hard'
+                                  ? sess.difficulty
+                                  : 'medium'
+                              ].badgeClass
+                            }`}
+                          >
+                            {sess.difficulty || 'medium'}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#64748B]">
+                            {formatRelativeTime(sess.created_at)}
+                          </span>
+                        </div>
                         {rep ? (
                           <span
                             className={`font-mono text-[10px] font-semibold ${
@@ -1330,30 +1387,27 @@ export function MockInterviewStudio({
                   {activeSession.target_role}
                   {activeSession.company_name ? ` @ ${activeSession.company_name}` : ''}
                 </span>
-                <Badge variant="mono" className="text-[10px]">
-                  Question {Math.min(activeSession.questions_asked, activeSession.total_questions)}{' '}
-                  of {activeSession.total_questions}
+                <Badge variant="mono" className="text-[10px]" data-testid="live-question-label">
+                  Question {activeSession.questions_asked}
                 </Badge>
+                <span
+                  data-testid="live-difficulty-badge"
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${DIFFICULTY_META[activeDiff].badgeClass}`}
+                >
+                  {DIFFICULTY_META[activeDiff].label}
+                </span>
+                <span
+                  data-testid="live-elapsed-timer"
+                  className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-[#CBD5E1]"
+                >
+                  <Clock className="h-3 w-3 text-[#22D3EE]" />
+                  {elapsedFormatted}
+                </span>
                 {lastInterviewerMsg?.isFollowUp ? (
                   <Badge variant="trap" className="text-[10px]">
                     Adaptive Follow-Up
                   </Badge>
                 ) : null}
-              </div>
-              <div className="mt-1.5 h-1.5 w-48 overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="brand-gradient-bg h-full rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        (Math.min(activeSession.questions_asked, activeSession.total_questions) /
-                          Math.max(1, activeSession.total_questions)) *
-                          100
-                      )
-                    )}%`,
-                  }}
-                />
               </div>
             </div>
 
@@ -1568,12 +1622,12 @@ export function MockInterviewStudio({
                       Sample Question Complete
                     </p>
                     <p className="mt-0.5 text-xs text-[#CBD5E1]">
-                      Unlock unlimited proctored multi-turn interviews and full scorecards with the 1-Month Plan.
+                      Unlock unlimited dynamic Basic / Medium / Hard proctored interviews and full scorecards with Placement Complete (₹599).
                     </p>
                   </div>
                   <Button asChild variant="gradient" size="sm" className="shrink-0">
-                    <Link href="/pricing">
-                      Unlock Full Mock Interviews with 1-Month Plan
+                    <Link href="/pricing?plan=placement_complete">
+                      Unlock Placement Complete (₹599)
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </Button>

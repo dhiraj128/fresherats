@@ -1,11 +1,19 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { PlanType, TrialStatus } from '@fresher-ats/shared';
+import dynamic from 'next/dynamic';
+import type { MasterProfile, PlanType, TrialStatus } from '@fresher-ats/shared';
 import { createSupabaseBrowserClient, isSupabaseConfigured } from '@/lib/supabase-browser';
-import { UpgradeModal } from '@/components/UpgradeModal';
-import { AuthModal } from '@/components/AuthModal';
 import { UnifiedProfileProvider } from '@/components/UnifiedProfileProvider';
+
+const UpgradeModal = dynamic(
+  () => import('@/components/UpgradeModal').then((m) => m.UpgradeModal),
+  { ssr: false }
+);
+const AuthModal = dynamic(
+  () => import('@/components/AuthModal').then((m) => m.AuthModal),
+  { ssr: false }
+);
 
 export interface AuthUser {
   id: string;
@@ -37,6 +45,8 @@ interface AuthContextValue {
   trial: TrialStatus | null;
   referralCode: string | null;
   totalReferrals: number;
+  seededMasterProfile: MasterProfile | null;
+  profileSeededForKey: string | null;
   isConfigured: boolean;
   signInWithGoogle: (nextPath?: string) => Promise<void>;
   signInWithPassword: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -72,6 +82,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [trial, setTrial] = useState<TrialStatus | null>(null);
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [totalReferrals, setTotalReferrals] = useState<number>(0);
+  const [seededMasterProfile, setSeededMasterProfile] = useState<MasterProfile | null>(null);
+  const [profileSeededForKey, setProfileSeededForKey] = useState<string | null>(null);
   const [upgradeModal, setUpgradeModal] = useState<UpgradeModalState>({ open: false });
   const [authModal, setAuthModal] = useState<AuthModalState>({ open: false });
 
@@ -148,6 +160,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (typeof data?.totalReferrals === 'number') {
         setTotalReferrals(data.totalReferrals);
       }
+      if (data?.profile) {
+        setSeededMasterProfile(data.profile as MasterProfile);
+      }
+      setProfileSeededForKey(user.mode === 'local' ? 'local' : user.id);
     } catch {
       // Ignore transient fetch errors during initial render
     }
@@ -250,6 +266,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsPaid(false);
     setTrial(null);
     setCreditsRemaining(3);
+    setSeededMasterProfile(null);
+    setProfileSeededForKey(null);
   };
 
   return (
@@ -264,6 +282,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         trial,
         referralCode,
         totalReferrals,
+        seededMasterProfile,
+        profileSeededForKey,
         isConfigured: configured,
         signInWithGoogle,
         signInWithPassword,

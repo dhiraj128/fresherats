@@ -37,6 +37,31 @@ interface RazorpayConstructor {
   new (options: Record<string, unknown>): { open: () => void };
 }
 
+const PLAN_DISPLAY_FEATURES: Record<string, string[]> = {
+  starter: [
+    '10 AI Tailored Resumes',
+    '25 1-Click Auto-Applies',
+    'Verified Direct-ATS Job Board & 2+ Yr Trap Filter',
+    'Unified Autofill Profile & Application Tracker',
+    'Project Bullet Upgrader (5 uses)',
+    'Career Analytics Overview',
+  ],
+  pro_apply: [
+    'Unlimited AI Tailored Resumes',
+    'Unlimited 1-Click Auto-Applies',
+    'Full Kanban & Table Application Tracker',
+    'Unlimited Project Bullet Upgrader',
+    'LinkedIn Profile Optimizer (PDF + Paste)',
+    'Full Career Analytics Dashboard (5 Interactive Graphs)',
+  ],
+  placement_complete: [
+    'Everything in Pro Apply',
+    'Proctored Live-Camera AI Mock Interviews (Basic / Medium / Hard) & Integrity Scorecards',
+    'Full 5-Tab AI Interview Prep Kit & Unlimited +5 More Questions Drill',
+    'Personalized Referral DMs & Cold Recruiter Emails (Outreach Studio)',
+  ],
+};
+
 interface PricingClientProps {
   initialFocusedPlan?: string | null;
   initialOfferWindow: RollingOfferWindow;
@@ -280,7 +305,7 @@ export function PricingClient({
                 </p>
 
                 <ul className="mt-5 space-y-2.5 text-xs text-[#CBD5E1]">
-                  {plan.features.map((feat) => (
+                  {(PLAN_DISPLAY_FEATURES[plan.id] ?? plan.features).map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
                       {isComplete || isPopular ? (
                         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />

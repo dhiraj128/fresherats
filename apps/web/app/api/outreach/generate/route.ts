@@ -5,10 +5,26 @@ import {
   normalizeUnifiedProfile,
   type UnifiedMasterProfile,
 } from '@/lib/career-types';
+import { hasPlacementComplete } from '@/lib/plan-gates';
 import { createSupabasePublicClient, resolveAuthContext } from '@/lib/supabase-server';
-import { loadUserEntitlements } from '@/lib/trial';
+import {
+  consumeUsageAtomically,
+  loadUserEntitlements,
+  refundUsageLog,
+} from '@/lib/trial';
 
 export async function POST(request: Request) {
+  const auth = await resolveAuthContext(request);
+  if (!auth) {
+    return NextResponse.json(
+      {
+        error: 'Please sign in to generate personalized Referral DMs & Cold Recruiter Emails.',
+        upgradeUrl: '/login',
+      },
+      { status: 401 }
+    );
+  }
+
   let body: {
     jobId?: string;
     companyName?: string;
@@ -35,13 +51,42 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON payload.' }, { status: 400 });
   }
 
+  const ent = await loadUserEntitlements(auth);
+  const unlocked = hasPlacementComplete(ent.plan, ent.planExpiresAt);
+  let consumedLogId: string | null = null;
+  let previewUsed = false;
+
+  // STRICT PLAN GATE: 1 lifetime free preview across non-Placement-Complete tiers, then ₹599 required.
+  if (!unlocked && auth.mode === 'supabase') {
+    const quota = await consumeUsageAtomically({
+      auth,
+      action: 'outreach',
+      limit: 1,
+      since: null,
+      jobId: body.jobId ?? null,
+    });
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          locked: true,
+          requiredPlan: 'placement_complete',
+          upgradeUrl: '/pricing?plan=placement_complete',
+          error:
+            'You used your 1 free Outreach Studio preview. Upgrade to Placement Complete (₹599 / 3 months) for unlimited Referral DMs & Cold Recruiter Emails.',
+        },
+        { status: 403 }
+      );
+    }
+    consumedLogId = quota.logId;
+    previewUsed = true;
+  }
+
   let companyName = (body.companyName ?? '').trim().slice(0, 120);
   let jobTitle = (body.jobTitle ?? '').trim().slice(0, 160);
   let roleCategory = (body.roleCategory ?? '').trim().slice(0, 80);
   let applyUrl = (body.applyUrl ?? '').trim().slice(0, 500);
   let jdText = (body.jdText ?? '').trim().slice(0, 8000);
 
-  // Pull full JD from public.jobs when jobId is provided
   if (body.jobId) {
     const pub = createSupabasePublicClient();
     if (pub) {
@@ -61,18 +106,16 @@ export async function POST(request: Request) {
   }
 
   if (!companyName || !jobTitle) {
+    await refundUsageLog(consumedLogId);
     return NextResponse.json(
       { error: 'Company name and job title are required.' },
       { status: 400 }
     );
   }
 
-  const auth = await resolveAuthContext(request);
-  let profile: UnifiedMasterProfile = normalizeUnifiedProfile(EMPTY_MASTER_PROFILE);
-  if (auth) {
-    const ent = await loadUserEntitlements(auth);
-    profile = normalizeUnifiedProfile(ent.profile as Partial<UnifiedMasterProfile>);
-  }
+  const profile: UnifiedMasterProfile = normalizeUnifiedProfile(
+    (ent.profile ?? EMPTY_MASTER_PROFILE) as Partial<UnifiedMasterProfile>
+  );
 
   try {
     const result = await generateOutreachMessages({
@@ -87,6 +130,8 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({
       outreach: result,
+      previewUsed,
+      unlocked,
       hasSavedProfile: Boolean(
         profile.basics.fullName?.trim() ||
           profile.projects.length > 0 ||
@@ -95,6 +140,7 @@ export async function POST(request: Request) {
       ),
     });
   } catch (err) {
+    await refundUsageLog(consumedLogId);
     return NextResponse.json(
       {
         error:

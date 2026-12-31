@@ -37,7 +37,14 @@ export function UnifiedProfileProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const { user, loading: authLoading, isConfigured, refreshProfileMeta } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    isConfigured,
+    seededMasterProfile,
+    profileSeededForKey,
+    refreshProfileMeta,
+  } = useAuth();
   const [profile, setProfile] = useState<UnifiedMasterProfile>(() =>
     normalizeUnifiedProfile(EMPTY_MASTER_PROFILE)
   );
@@ -48,6 +55,20 @@ export function UnifiedProfileProvider({
 
   const currentUserKey = !isConfigured ? 'local' : user?.id ?? 'anon';
   const profileLoaded = !authLoading && loadedForKey === currentUserKey;
+
+  // Reuse AuthProvider's single /api/profile fetch — eliminates duplicate request waterfall
+  useEffect(() => {
+    if (authLoading) return;
+    if (isConfigured && !user) {
+      setProfile(normalizeUnifiedProfile(EMPTY_MASTER_PROFILE));
+      setLoadedForKey('anon');
+      return;
+    }
+    if (seededMasterProfile && profileSeededForKey === currentUserKey) {
+      setProfile(normalizeUnifiedProfile(seededMasterProfile as Partial<UnifiedMasterProfile>));
+      setLoadedForKey(currentUserKey);
+    }
+  }, [authLoading, isConfigured, user, seededMasterProfile, profileSeededForKey, currentUserKey]);
 
   const refreshProfile = useCallback(async (): Promise<UnifiedMasterProfile> => {
     const key = !isConfigured ? 'local' : user?.id ?? 'anon';
@@ -77,11 +98,6 @@ export function UnifiedProfileProvider({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConfigured, user]);
-
-  useEffect(() => {
-    if (authLoading) return;
-    void refreshProfile();
-  }, [authLoading, user, refreshProfile]);
 
   const saveProfile = useCallback(
     async (

@@ -1,9 +1,22 @@
 import { NextResponse } from 'next/server';
 import { upgradeProjectBullets } from '@/lib/career-llm';
+import { hasProOrComplete, isActiveStarter } from '@/lib/plan-gates';
 import { resolveAuthContext } from '@/lib/supabase-server';
-import { loadUserEntitlements } from '@/lib/trial';
+import {
+  consumeUsageAtomically,
+  loadUserEntitlements,
+  refundUsageLog,
+} from '@/lib/trial';
 
 export async function POST(request: Request) {
+  const auth = await resolveAuthContext(request);
+  if (!auth) {
+    return NextResponse.json(
+      { error: 'Please sign in to upgrade project bullets.' },
+      { status: 401 }
+    );
+  }
+
   let body: {
     projectName?: string;
     description?: string;
@@ -21,7 +34,6 @@ export async function POST(request: Request) {
   const description = (body.description ?? '').trim().slice(0, 2500);
   const techStack = (body.techStack ?? '').trim().slice(0, 500);
   const impact = (body.impact ?? '').trim().slice(0, 500);
-  let targetRole = (body.targetRole ?? '').trim().slice(0, 120);
 
   if (!projectName || description.length < 15) {
     return NextResponse.json(
@@ -33,12 +45,44 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!targetRole) {
-    const auth = await resolveAuthContext(request);
-    if (auth) {
-      const ent = await loadUserEntitlements(auth);
-      targetRole = ent.profile.basics.targetRole ?? '';
+  const ent = await loadUserEntitlements(auth);
+  const unlockedUnlimited = hasProOrComplete(ent.plan, ent.planExpiresAt);
+  const starter = isActiveStarter(ent.plan, ent.planExpiresAt);
+  const targetRole =
+    (body.targetRole ?? '').trim().slice(0, 120) ||
+    ent.profile.basics.targetRole ||
+    '';
+
+  // STRICT PLAN GATE: Free = 1 lifetime preview; Starter (₹99) = 5 uses per paid window; Pro Apply (₹299) & Complete (₹599) = unlimited.
+  let consumedLogId: string | null = null;
+  let usedCount: number | null = null;
+  const limit = unlockedUnlimited ? null : starter ? 5 : 1;
+
+  if (limit !== null && auth.mode === 'supabase') {
+    const quota = await consumeUsageAtomically({
+      auth,
+      action: 'project_upgrade',
+      limit,
+      since: starter ? ent.planWindowStart : null,
+    });
+    if (!quota.allowed) {
+      const requiredPlan = starter ? 'pro_apply' : 'starter';
+      return NextResponse.json(
+        {
+          locked: true,
+          requiredPlan,
+          upgradeUrl: `/pricing?plan=${requiredPlan}`,
+          usedCount: quota.usedCount,
+          limit,
+          error: starter
+            ? 'You have used all 5 Project Bullet Upgrader runs in Starter Pack. Upgrade to Pro Apply (₹299) or Placement Complete (₹599) for unlimited upgrades.'
+            : 'You used your 1 free Project Bullet Upgrader preview. Upgrade to Starter Pack (₹99, 5 uses) or Pro Apply (₹299, unlimited).',
+        },
+        { status: 403 }
+      );
     }
+    consumedLogId = quota.logId;
+    usedCount = quota.usedCount;
   }
 
   try {
@@ -49,8 +93,14 @@ export async function POST(request: Request) {
       impact,
       targetRole,
     });
-    return NextResponse.json({ result });
+    return NextResponse.json({
+      result,
+      usedCount,
+      limit,
+      unlocked: unlockedUnlimited,
+    });
   } catch (err) {
+    await refundUsageLog(consumedLogId);
     return NextResponse.json(
       {
         error:

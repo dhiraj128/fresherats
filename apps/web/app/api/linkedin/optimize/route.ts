@@ -6,19 +6,32 @@ import {
   type UnifiedMasterProfile,
 } from '@/lib/career-types';
 import { extractTextFromPdfBuffer } from '@/lib/pdf-extract';
+import { hasProOrComplete } from '@/lib/plan-gates';
 import { resolveAuthContext } from '@/lib/supabase-server';
-import { loadUserEntitlements } from '@/lib/trial';
+import {
+  consumeUsageAtomically,
+  loadUserEntitlements,
+  refundUsageLog,
+} from '@/lib/trial';
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
 
 export async function POST(request: Request) {
   const auth = await resolveAuthContext(request);
-  let savedProfile: UnifiedMasterProfile = normalizeUnifiedProfile(EMPTY_MASTER_PROFILE);
-  if (auth) {
-    const ent = await loadUserEntitlements(auth);
-    savedProfile = normalizeUnifiedProfile(ent.profile as Partial<UnifiedMasterProfile>);
+  if (!auth) {
+    return NextResponse.json(
+      { error: 'Please sign in to optimize your LinkedIn profile.' },
+      { status: 401 }
+    );
   }
 
+  const ent = await loadUserEntitlements(auth);
+  const unlocked = hasProOrComplete(ent.plan, ent.planExpiresAt);
+  const savedProfile: UnifiedMasterProfile = normalizeUnifiedProfile(
+    (ent.profile ?? EMPTY_MASTER_PROFILE) as Partial<UnifiedMasterProfile>
+  );
+
+  // Parse request payload FIRST so invalid/corrupt PDFs return 400/422 without wasting the free preview
   const contentType = request.headers.get('content-type') || '';
   let rawProfileText = '';
   let targetRole = savedProfile.basics.targetRole || 'Software Engineer';
@@ -124,6 +137,32 @@ export async function POST(request: Request) {
     }
   }
 
+  // STRICT PLAN GATE: 1 lifetime free preview for Free & Starter, unlimited for Pro Apply (₹299) & Placement Complete (₹599).
+  let consumedLogId: string | null = null;
+  let previewUsed = false;
+  if (!unlocked && auth.mode === 'supabase') {
+    const quota = await consumeUsageAtomically({
+      auth,
+      action: 'linkedin_optimize',
+      limit: 1,
+      since: null,
+    });
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          locked: true,
+          requiredPlan: 'pro_apply',
+          upgradeUrl: '/pricing?plan=pro_apply',
+          error:
+            'You used your 1 free LinkedIn Optimizer preview. Upgrade to Pro Apply (₹299 / 3 months) or Placement Complete (₹599) for unlimited optimizations.',
+        },
+        { status: 403 }
+      );
+    }
+    consumedLogId = quota.logId;
+    previewUsed = true;
+  }
+
   try {
     const result = await optimizeLinkedInProfile({
       rawProfileText,
@@ -131,8 +170,9 @@ export async function POST(request: Request) {
       candidateProfile: savedProfile,
       extractedChars,
     });
-    return NextResponse.json({ result });
+    return NextResponse.json({ result, previewUsed, unlocked });
   } catch (err) {
+    await refundUsageLog(consumedLogId);
     return NextResponse.json(
       {
         error:

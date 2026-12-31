@@ -2,11 +2,13 @@ import { NextResponse } from 'next/server';
 import { runInterviewTurn } from '@/lib/career-llm';
 import {
   normalizeUnifiedProfile,
+  type InterviewDifficulty,
   type InterviewRoundMode,
   type InterviewSessionRecord,
   type InterviewTurnMessage,
   type UnifiedMasterProfile,
 } from '@/lib/career-types';
+import { hasPlacementComplete } from '@/lib/plan-gates';
 import { resolveAuthContext } from '@/lib/supabase-server';
 import { loadUserEntitlements } from '@/lib/trial';
 
@@ -56,20 +58,23 @@ export async function POST(request: Request) {
     : [];
   const candidateTurns = existingMsgs.filter((m) => m.role === 'candidate').length;
 
-  // Enforce 1-question limit cleanly on sample sessions
-  if (session.is_sample && candidateTurns >= 1) {
+  const ent = await loadUserEntitlements(auth);
+  const unlocked = hasPlacementComplete(ent.plan, ent.planExpiresAt);
+
+  // Enforce 1-question limit cleanly on non-Placement-Complete sample sessions
+  if ((session.is_sample || !unlocked) && candidateTurns >= 1) {
     return NextResponse.json(
       {
         locked: true,
-        upgradeUrl: '/pricing',
+        requiredPlan: 'placement_complete',
+        upgradeUrl: '/pricing?plan=placement_complete',
         error:
-          'You completed your free sample question! Unlock full unlimited adaptive AI mock interviews with the 1-Month Plan.',
+          'You completed your 1 proctored sample question! Unlock unlimited dynamic Basic / Medium / Hard mock interviews with Placement Complete (₹599).',
       },
       { status: 403 }
     );
   }
 
-  const ent = await loadUserEntitlements(auth);
   const profile: UnifiedMasterProfile = normalizeUnifiedProfile(
     ent.profile as Partial<UnifiedMasterProfile>
   );
@@ -83,14 +88,19 @@ export async function POST(request: Request) {
   const historyWithAnswer = [...existingMsgs, candidateMsg];
 
   try {
+    const difficulty: InterviewDifficulty =
+      session.difficulty === 'basic' || session.difficulty === 'hard'
+        ? session.difficulty
+        : 'medium';
+
     const turn = await runInterviewTurn({
       targetRole: session.target_role,
       companyName: session.company_name,
       jdText: session.jd_text,
       roundMode: session.round_mode as InterviewRoundMode,
-      totalQuestions: session.total_questions,
+      difficulty,
       questionsAsked: session.questions_asked,
-      isSample: session.is_sample,
+      isSample: session.is_sample || !unlocked,
       messages: historyWithAnswer,
       profile,
     });
